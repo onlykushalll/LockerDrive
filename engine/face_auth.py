@@ -445,18 +445,36 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+_MODEL_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
+
+
 def _verify_models() -> None:
-    """TOFU integrity check for the liveness/recognition model files."""
+    """TOFU integrity check for the liveness/recognition model files.
+    Caches verified digests keyed by (mtime_ns, size) to avoid re-hashing ~248 MB
+    of ONNX weights on every Security tab open while still catching any file change."""
     import local_anchor
     for name in _MODEL_FILES:
         path = os.path.join(MODEL_DIR, name)
         if not os.path.exists(path):
+            _MODEL_HASH_CACHE.pop(name, None)
             continue
-        digest = _sha256_file(path)
+        try:
+            st = os.stat(path)
+            sig = (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            sig = (-1, -1)
+        cached = _MODEL_HASH_CACHE.get(name)
+        if cached and cached[0] == sig[0] and cached[1] == sig[1] and sig[0] >= 0:
+            digest = cached[2]
+        else:
+            digest = _sha256_file(path)
+            if sig[0] >= 0:
+                _MODEL_HASH_CACHE[name] = (sig[0], sig[1], digest)
         recorded = local_anchor.model_hash_get(name)
         if recorded is None:
             local_anchor.model_hash_record(name, digest)
         elif recorded != digest:
+            _MODEL_HASH_CACHE.pop(name, None)
             raise ModelsTamperedError(
                 f"model file {name} does not match its pinned hash "
                 f"(recorded {recorded[:12]}..., found {digest[:12]}...)")
@@ -763,30 +781,36 @@ def _open_camera():
         for b in backends:
             if b not in seen_backends:
                 seen_backends.append(b)
+        combos = [(idx, bk) for idx in (0, 1, 2) for bk in seen_backends]
+        last_good = globals().get("_LAST_GOOD_CAM")
+        if last_good in combos:
+            combos.remove(last_good)
+            combos.insert(0, last_good)
         attempts = 0
-        for cam_index in (0, 1, 2):
-            for backend in seen_backends:
-                cap = None
+        for cam_index, backend in combos:
+            cap = None
+            try:
+                if attempts > 0:
+                    time.sleep(0.08)
+                attempts += 1
+                cap = cv2.VideoCapture(cam_index) if backend is None else cv2.VideoCapture(cam_index, backend)
+                if cap is not None and cap.isOpened():
+                    max_reads = 16 if (cam_index == 0 or (cam_index, backend) == last_good) else 8
+                    for _ in range(max_reads):
+                        ok, test_frame = cap.read()
+                        if ok and test_frame is not None and getattr(test_frame, "size", 0) > 0:
+                            got_valid = True
+                            globals()["_LAST_GOOD_CAM"] = (cam_index, backend)
+                            return cap
+                        time.sleep(0.03)
+            except Exception:
+                pass
+            if cap is not None:
                 try:
-                    if attempts > 0:
-                        time.sleep(0.20)
-                    attempts += 1
-                    cap = cv2.VideoCapture(cam_index) if backend is None else cv2.VideoCapture(cam_index, backend)
-                    if cap is not None and cap.isOpened():
-                        for _ in range(20):
-                            ok, test_frame = cap.read()
-                            if ok and test_frame is not None and getattr(test_frame, "size", 0) > 0:
-                                got_valid = True
-                                return cap
-                            time.sleep(0.04)
+                    cap.release()
                 except Exception:
                     pass
-                if cap is not None:
-                    try:
-                        cap.release()
-                    except Exception:
-                        pass
-                    _LAST_CAMERA_RELEASE_TS = time.monotonic()
+                _LAST_CAMERA_RELEASE_TS = time.monotonic()
 
         time.sleep(0.20)
         return cv2.VideoCapture(0)

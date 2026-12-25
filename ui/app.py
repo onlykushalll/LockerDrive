@@ -556,8 +556,9 @@ class Api:
             }
         finally:
             self._face_lock.release()
-            # Low-RAM Eco Mode: drop ~250-380 MB ONNX models immediately after scan completes
-            if getattr(self, "_eco_ram_mode", True):
+            # Low-RAM Eco Mode: drop ~250-380 MB ONNX models immediately after a successful unlock
+            # (keep warm across quick retries on failed/timed-out scans so Retry stays instant).
+            if getattr(self, "_eco_ram_mode", True) and bool(self._scan_state.get("ok", False)):
                 try:
                     import anti_re
                     anti_re.offload_sensitive_ram(unload_ai_models=True)
@@ -609,15 +610,15 @@ class Api:
                     mnt_letter = config.CONFIG.mount_letter
                     vhdx_path = config.CONFIG.vhdx_path
                     diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
-                    deadline = time.time() + 2.5
+                    deadline = time.time() + 1.8
                     while diag["state"] != "UNLOCKED" and time.time() < deadline:
-                        time.sleep(0.15)
+                        time.sleep(0.08)
                         diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
                     if diag["state"] == "LOCKED_ACCESS_DENIED":
                         vault_mount.repair_root_access(mnt_letter, user_sid)
-                        deadline2 = time.time() + 2.0
+                        deadline2 = time.time() + 1.8
                         while diag["state"] != "UNLOCKED" and time.time() < deadline2:
-                            time.sleep(0.15)
+                            time.sleep(0.08)
                             diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
                     if diag["state"] != "UNLOCKED":
                         self._last_drive_alert = "ACCESS_DENIED_LOCKED" if diag["state"] == "LOCKED_ACCESS_DENIED" else diag["state"]
@@ -1440,8 +1441,20 @@ class Api:
                     is_enc = (not is_dir) and entry.name.lower().endswith(".ksenc")
                     enc_mode = ""
                     if is_enc and crypto_envelope:
-                        meta = crypto_envelope.inspect_envelope(entry.path)
-                        enc_mode = meta.get("mode", "") if meta.get("valid") else ""
+                        _mc = getattr(self, "_enc_meta_cache", None)
+                        if _mc is None:
+                            _mc = {}
+                            self._enc_meta_cache = _mc
+                        _sig = (int(st.st_mtime_ns), int(st.st_size))
+                        _hit = _mc.get(entry.path)
+                        if _hit and _hit[0] == _sig[0] and _hit[1] == _sig[1]:
+                            enc_mode = _hit[2]
+                        else:
+                            meta = crypto_envelope.inspect_envelope(entry.path)
+                            enc_mode = meta.get("mode", "") if meta.get("valid") else ""
+                            if len(_mc) > 512:
+                                _mc.clear()
+                            _mc[entry.path] = (_sig[0], _sig[1], enc_mode)
                     items.append({
                         "name": entry.name,
                         "rel": rel,

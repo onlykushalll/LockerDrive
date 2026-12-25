@@ -124,8 +124,8 @@
   .glass-card {
     position: relative; overflow: hidden;
     background: var(--glass-card-bg);
-    backdrop-filter: blur(28px) saturate(180%);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(14px) saturate(150%);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
     border: 1px solid var(--stroke);
     border-radius: var(--r-lg);
     box-shadow: var(--shadow-card), inset 0 1px 0 var(--stroke-strong);
@@ -515,8 +515,8 @@
   #motion-transition-overlay {
     position: fixed; inset: 0; z-index: 2000;
     background: rgba(12, 12, 16, 0.76);
-    backdrop-filter: blur(22px) saturate(180%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(12px) saturate(145%);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
     display: flex; align-items: center; justify-content: center;
     opacity: 0; pointer-events: none;
     transition: opacity 0.26s ease;
@@ -597,48 +597,46 @@
 
   /* ================= v10.0 Gravity Cascade ("Painting Drop") & Ethereal Defade ================= */
   @keyframes paintingDropLeft {
-    0%   { opacity: 1; transform: translateY(0) rotate(0deg) scale(1); filter: blur(0); }
-    18%  { opacity: 1; transform: translateY(5px) rotate(-3.5deg) scale(0.995); }
-    38%  { opacity: 0.92; transform: translateY(24px) rotate(-6.2deg) scale(0.97); }
-    100% { opacity: 0; transform: translateY(185px) rotate(-11.5deg) scale(0.88); filter: blur(6px); }
+    0%   { opacity: 1; transform: translate3d(0,0,0) rotate(0deg) scale(1); }
+    22%  { opacity: 1; transform: translate3d(0,6px,0) rotate(-3.2deg) scale(0.99); }
+    100% { opacity: 0; transform: translate3d(0,140px,0) rotate(-9.5deg) scale(0.90); }
   }
   @keyframes paintingDropRight {
-    0%   { opacity: 1; transform: translateY(0) rotate(0deg) scale(1); filter: blur(0); }
-    18%  { opacity: 1; transform: translateY(5px) rotate(3.8deg) scale(0.995); }
-    38%  { opacity: 0.92; transform: translateY(24px) rotate(6.5deg) scale(0.97); }
-    100% { opacity: 0; transform: translateY(185px) rotate(11.5deg) scale(0.88); filter: blur(6px); }
+    0%   { opacity: 1; transform: translate3d(0,0,0) rotate(0deg) scale(1); }
+    22%  { opacity: 1; transform: translate3d(0,6px,0) rotate(3.2deg) scale(0.99); }
+    100% { opacity: 0; transform: translate3d(0,140px,0) rotate(9.5deg) scale(0.90); }
   }
   @keyframes cardFrameDrop {
-    0%   { opacity: 1; transform: translateY(0) scale(1); }
-    100% { opacity: 0; transform: translateY(110px) scale(0.92); filter: blur(10px); }
+    0%   { opacity: 1; transform: translate3d(0,0,0) scale(1); }
+    100% { opacity: 0; transform: translate3d(0,90px,0) scale(0.94); }
   }
   .gravity-drop-l {
-    animation: paintingDropLeft 0.92s cubic-bezier(0.42, 0.0, 0.68, 0.22) forwards !important;
+    animation: paintingDropLeft 0.52s cubic-bezier(0.42, 0.0, 0.68, 0.22) forwards !important;
     pointer-events: none !important;
   }
   .gravity-drop-r {
-    animation: paintingDropRight 0.92s cubic-bezier(0.42, 0.0, 0.68, 0.22) forwards !important;
+    animation: paintingDropRight 0.52s cubic-bezier(0.42, 0.0, 0.68, 0.22) forwards !important;
     pointer-events: none !important;
   }
   .card-frame-dropping {
-    animation: cardFrameDrop 0.95s cubic-bezier(0.42, 0.0, 0.68, 0.22) 0.32s forwards !important;
+    animation: cardFrameDrop 0.54s cubic-bezier(0.42, 0.0, 0.68, 0.22) 0.14s forwards !important;
   }
 
-  /* Ethereal Defade Materialization for Unlocked Dashboard */
+  /* Ethereal Materialization for Unlocked Dashboard (GPU transform+opacity only) */
   @keyframes etherealDefadeCard {
-    0%   { opacity: 0; transform: translateY(-12px) scale(0.965); filter: blur(14px); }
-    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    0%   { opacity: 0; transform: translate3d(0,-10px,0) scale(0.975); }
+    100% { opacity: 1; transform: translate3d(0,0,0) scale(1); }
   }
   @keyframes etherealItemRise {
-    0%   { opacity: 0; transform: translateY(18px) scale(0.98); filter: blur(6px); }
-    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    0%   { opacity: 0; transform: translate3d(0,12px,0) scale(0.985); }
+    100% { opacity: 1; transform: translate3d(0,0,0) scale(1); }
   }
   .ethereal-defade-in {
-    animation: etherealDefadeCard 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+    animation: etherealDefadeCard 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
   }
   .ethereal-stagger-item {
     opacity: 0;
-    animation: etherealItemRise 0.82s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: etherealItemRise 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
 
   /* Top-Right Info Button ('ⓘ') & Architecture Modal Sheet */
@@ -1035,7 +1033,7 @@
             <div id="vtab-files" style="display:flex;flex-direction:column;gap:5px;">
               <div class="vault-browser-toolbar">
                 <span id="vault-crumb" class="vault-crumb" title="Return to root" onclick="browseVaultDir('')">V:\</span>
-                <input type="text" id="vault-search-input" placeholder="Search files..." oninput="renderVaultBrowser()">
+                <input type="text" id="vault-search-input" placeholder="Search files..." oninput="debouncedVaultSearch()">
                 <button type="button" class="vact-btn" title="New folder" onclick="promptNewVaultFolder()">+ Dir</button>
                 <button type="button" class="vact-btn" title="Refresh" onclick="renderVaultBrowser()">↻</button>
               </div>
@@ -1869,9 +1867,17 @@ async function activateUacDaemon() {
   }
 }
 
+let telemetryInFlight = false;
+let lastObservedDriveState = '';
 async function refreshVaultTelemetry() {
-  if (!isUnlockedViewActive()) return;
-  const tel = await callApi('get_vault_telemetry');
+  if (!isUnlockedViewActive() || document.hidden || telemetryInFlight) return;
+  telemetryInFlight = true;
+  let tel = null;
+  try {
+    tel = await callApi('get_vault_telemetry');
+  } finally {
+    telemetryInFlight = false;
+  }
   if (!tel || !tel.ok) return;
 
   if (tel.auto_lock_minutes) autoLockMs = tel.auto_lock_minutes * 60 * 1000;
@@ -1893,7 +1899,11 @@ async function refreshVaultTelemetry() {
   }
   const stBar = document.getElementById('vault-storage-bar');
   const stTxt = document.getElementById('vault-storage-text');
-  refreshVaultContentsCard();
+  const curState = tel.drive_state || (tel.mounted ? 'UNLOCKED' : 'DETACHED');
+  if (curState !== lastObservedDriveState) {
+    lastObservedDriveState = curState;
+    refreshVaultContentsCard();
+  }
   if (tel.host_free_gb !== undefined) currentHostFreeGb = Number(tel.host_free_gb || 0);
   if (tel.total_gb > 0) {
     currentVaultTotalGb = tel.total_gb;
@@ -1930,10 +1940,12 @@ function setView(name) {
     refreshVaultTelemetry();
     populateDriveSelectors();
     if (telemetryInterval) clearInterval(telemetryInterval);
-    telemetryInterval = setInterval(refreshVaultTelemetry, 4000);
+    lastObservedDriveState = '';
+    telemetryInterval = setInterval(refreshVaultTelemetry, 8000);
     if (idleCountdownInterval) clearInterval(idleCountdownInterval);
     idleCountdownInterval = setInterval(updateIdleBadgeTick, 1000);
     updateIdleBadgeTick();
+    if (window.__wakeAmbientOrb) window.__wakeAmbientOrb();
   } else {
     if (inactivityTimer) { clearTimeout(inactivityTimer); inactivityTimer = null; }
     if (telemetryInterval) { clearInterval(telemetryInterval); telemetryInterval = null; }
@@ -2289,12 +2301,20 @@ async function startFaceScan() {
   const interval = setInterval(() => {
     if (token !== scanToken) { clearInterval(interval); return; }
     pollScanProgress(token);
-  }, 80);
+  }, 110);
   scanPollInterval = interval;
 }
 
+let scanPollInFlight = false;
 async function pollScanProgress(token) {
-  const state = await callApi('get_scan_progress');
+  if (scanPollInFlight) return;
+  scanPollInFlight = true;
+  let state = null;
+  try {
+    state = await callApi('get_scan_progress');
+  } finally {
+    scanPollInFlight = false;
+  }
   if (token !== scanToken) return;
   if (!state || state.message === 'UNEXPECTED_ERROR') {
     clearInterval(scanPollInterval);
@@ -2306,11 +2326,31 @@ async function pollScanProgress(token) {
   }
 
   if (state.phase === 'VERIFIED_MOUNTING' && !unlockCascadePlaying) {
+    if (scanPollInterval) { clearInterval(scanPollInterval); scanPollInterval = null; }
     playGravityCascadeAndEnter(new Promise(resolve => {
+      let checkBusy = false;
+      const startedAt = Date.now();
       const checkDone = setInterval(async () => {
-        const s2 = await callApi('get_scan_progress');
-        if (s2 && s2.done) { clearInterval(checkDone); resolve(s2.unlock_result || { ok: s2.ok, message: s2.message }); }
-      }, 60);
+        if (Date.now() - startedAt > 55000) {
+          clearInterval(checkDone);
+          resolve({ ok: false, message: 'UNLOCK_TIMEOUT' });
+          return;
+        }
+        if (checkBusy) return;
+        checkBusy = true;
+        try {
+          const s2 = await callApi('get_scan_progress');
+          if (!s2 || s2.message === 'UNEXPECTED_ERROR') {
+            clearInterval(checkDone);
+            resolve({ ok: false, message: 'UNEXPECTED_ERROR' });
+          } else if (s2.done) {
+            clearInterval(checkDone);
+            resolve(s2.unlock_result || { ok: s2.ok, message: s2.message });
+          }
+        } finally {
+          checkBusy = false;
+        }
+      }, 100);
     }));
     return;
   }
@@ -2654,7 +2694,7 @@ function playGravityCascadeAndEnter(mountPromise) {
     lockedCard.classList.add('card-frame-dropping');
   }
 
-  const minAnimWait = new Promise(r => setTimeout(r, 1080));
+  const minAnimWait = new Promise(r => setTimeout(r, 560));
   const mntWait = mountPromise || Promise.resolve({ ok: true });
 
   Promise.all([minAnimWait, mntWait]).then(([_, mntRes]) => {
@@ -2939,9 +2979,16 @@ function applyEnrollTelemetry(prog) {
   }
 }
 
+let enrollPollInFlight = false;
 async function pollEnrollProgress() {
-  if (!enrollInFlight) return;
-  const prog = await callApi('get_enroll_progress');
+  if (!enrollInFlight || enrollPollInFlight) return;
+  enrollPollInFlight = true;
+  let prog = null;
+  try {
+    prog = await callApi('get_enroll_progress');
+  } finally {
+    enrollPollInFlight = false;
+  }
   if (!prog || !enrollInFlight) return;
   applyEnrollTelemetry(prog);
 }
@@ -2954,7 +3001,7 @@ async function reEnrollFace(returnView) {
   setView('enroll');
   ENROLL_ANIM.setTarget(0, 0);
 
-  enrollPollInterval = setInterval(pollEnrollProgress, 40);
+  enrollPollInterval = setInterval(pollEnrollProgress, 100);
   const result = await callApi('enroll_face');
   if (enrollPollInterval) { clearInterval(enrollPollInterval); enrollPollInterval = null; }
   enrollInFlight = false;
@@ -3092,6 +3139,15 @@ function switchVaultSubTab(tab) {
   if (badge && tab !== 'files') badge.classList.add('hidden');
   if (tab === 'files') renderVaultBrowser();
   if (tab === 'notes') loadVaultNotesNow();
+}
+
+let vaultSearchTimer = null;
+function debouncedVaultSearch() {
+  if (vaultSearchTimer) clearTimeout(vaultSearchTimer);
+  vaultSearchTimer = setTimeout(() => {
+    vaultSearchTimer = null;
+    renderVaultBrowser();
+  }, 180);
 }
 
 function browseVaultDir(sub) {
@@ -3314,9 +3370,16 @@ async function openExplorer() {
   c.width = 18 * dpr; c.height = 18 * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   let t = 0;
-  function step() {
-    if (isUnlockedViewActive()) {
-      t += 0.045;
+  let running = false;
+  let lastDraw = 0;
+  function step(ts) {
+    if (!isUnlockedViewActive() || document.hidden) {
+      running = false;
+      return;
+    }
+    if (ts - lastDraw >= 33) {
+      lastDraw = ts;
+      t += 0.075;
       ctx.clearRect(0, 0, 18, 18);
       for (let i = 0; i < 14; i++) {
         const a = (i / 14) * Math.PI * 2 + t * (i % 2 ? 1.1 : -0.8);
@@ -3329,7 +3392,16 @@ async function openExplorer() {
     }
     requestAnimationFrame(step);
   }
-  requestAnimationFrame(step);
+  window.__wakeAmbientOrb = () => {
+    if (!running && isUnlockedViewActive() && !document.hidden) {
+      running = true;
+      requestAnimationFrame(step);
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && window.__wakeAmbientOrb) window.__wakeAmbientOrb();
+  });
+  window.__wakeAmbientOrb();
 })();
 
 let initialBootTriggered = false;

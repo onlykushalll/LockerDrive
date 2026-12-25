@@ -560,6 +560,7 @@ def repair_root_access(drive_letter: str | None = None, user_sid: str | None = N
 
 
 def unlock(user_sid: str | None = None, open_explorer: bool = False) -> tuple[bool, str]:
+    _PROT_CACHE.clear()
     sid = user_sid if user_sid is not None else get_current_user_sid()
     result = _run_elevated_helper("unlock", timeout_s=50.0, user_sid=sid, open_explorer=bool(open_explorer))
     if result == "SUCCESS":
@@ -571,6 +572,7 @@ def unlock(user_sid: str | None = None, open_explorer: bool = False) -> tuple[bo
 
 
 def lock() -> tuple[bool, str]:
+    _PROT_CACHE.clear()
     result = _run_elevated_helper("lock", timeout_s=50.0)
     if result == "SUCCESS":
         return True, "LOCKED"
@@ -637,6 +639,7 @@ def expand_vault_volume(vhdx_path: str, new_size_gb: int, drive_letter: str = "V
 
 
 def set_folder_cloak(host_dir: str, hide: bool = True) -> tuple[bool, str]:
+    _PROT_CACHE.clear()
     if not is_daemon_running():
         ensure_elevated_daemon()
     res = _run_elevated_helper("cloak", host_dir=host_dir, hide=hide)
@@ -649,8 +652,15 @@ def toggle_stealth_cloak(host_dir: str, hide: bool = True) -> tuple[bool, str]:
     return set_folder_cloak(host_dir, hide)
 
 
+_PROT_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
 def check_host_protection(host_dir: str, vhdx_path: str | None = None) -> dict:
-    """Read-only inspection of host vault folder & VHDX stealth + NTFS ACL hardening."""
+    """Read-only inspection of host vault folder & VHDX stealth + NTFS ACL hardening (10s cached)."""
+    cache_key = (str(host_dir or ""), str(vhdx_path or ""))
+    cached = _PROT_CACHE.get(cache_key)
+    if cached and (time.time() - cached[0]) < 10.0:
+        return dict(cached[1])
     import ctypes
     res = {
         "exists": False,
@@ -697,6 +707,7 @@ def check_host_protection(host_dir: str, vhdx_path: str | None = None) -> dict:
         if res["vhdx_hidden"]: score += 20
         if res["acl_hardened"]: score += 25
         res["score"] = score
+        _PROT_CACHE[cache_key] = (time.time(), dict(res))
     except Exception:
         pass
     return res
