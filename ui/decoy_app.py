@@ -117,6 +117,8 @@ class DecoyApp(ctk.CTk):
         self._active_game_name = None
         self._current_tab = None
         self._vol_save_after_id = None
+        _init_vol = max(0, min(100, int(self.settings.get("volume", 80))))
+        self._last_nonzero_vol = _init_vol if _init_vol > 0 else 80
 
         self._pages = {}
         self._arcade_cards = {}
@@ -740,27 +742,39 @@ class DecoyApp(ctk.CTk):
         ctk.CTkLabel(frame, text="Audio Volume:", font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=20, pady=(12, 2))
         vol_row = ctk.CTkFrame(frame, fg_color="transparent")
         vol_row.pack(fill="x", padx=20, pady=(4, 14))
+        _cur_v = max(0, min(100, int(self.settings.get("volume", 80))))
+        self._mute_btn = ctk.CTkButton(
+            vol_row,
+            text=("Muted" if _cur_v == 0 else "Mute"),
+            width=66, height=28, corner_radius=8,
+            fg_color=("#DC2626" if _cur_v == 0 else _NAV_ACTIVE_BG),
+            hover_color=("#B91C1C" if _cur_v == 0 else ("#C7D2FE", "#2E3554")),
+            text_color=("#FFFFFF" if _cur_v == 0 else _NAV_ACTIVE_TEXT),
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self._toggle_mute
+        )
+        self._mute_btn.pack(side="left", padx=(0, 8))
         ctk.CTkButton(
-            vol_row, text="-", width=32, height=28, corner_radius=8,
+            vol_row, text="-10", width=40, height=28, corner_radius=8,
             fg_color=_ACCENT_PRIMARY, hover_color=_ACCENT_HOVER,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            command=lambda: self._step_volume(-5)
-        ).pack(side="left", padx=(0, 8))
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=lambda: self._step_volume(-10)
+        ).pack(side="left", padx=(0, 6))
         self.vol_slider = ctk.CTkSlider(
-            vol_row, from_=0, to=100, number_of_steps=20, width=230,
+            vol_row, from_=0, to=100, number_of_steps=20, width=210,
             button_color=_ACCENT_PRIMARY, progress_color=_ACCENT_PRIMARY,
             command=self._set_volume
         )
-        self.vol_slider.set(self.settings.get("volume", 80))
-        self.vol_slider.pack(side="left", padx=(0, 8))
+        self.vol_slider.set(_cur_v)
+        self.vol_slider.pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            vol_row, text="+", width=32, height=28, corner_radius=8,
+            vol_row, text="+10", width=40, height=28, corner_radius=8,
             fg_color=_ACCENT_PRIMARY, hover_color=_ACCENT_HOVER,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            command=lambda: self._step_volume(5)
-        ).pack(side="left", padx=(0, 12))
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=lambda: self._step_volume(10)
+        ).pack(side="left", padx=(0, 10))
         self._vol_lbl = ctk.CTkLabel(
-            vol_row, text=f"{self.settings.get('volume', 80)}%",
+            vol_row, text=f"{_cur_v}%",
             width=44, anchor="w",
             font=ctk.CTkFont(family="Consolas", size=13, weight="bold")
         )
@@ -810,13 +824,44 @@ class DecoyApp(ctk.CTk):
         appdata.save_settings(self.settings)
         self._set_status(f"Theme updated: {choice}")
 
-    def _set_volume(self, value):
-        vol = max(0, min(100, int(round(float(value)))))
-        self.settings["volume"] = vol
+    def _sync_volume_widgets(self, vol: int):
         try:
             self._vol_lbl.configure(text=f"{vol}%")
         except Exception:
             pass
+        try:
+            if vol == 0:
+                self._mute_btn.configure(
+                    text="Muted",
+                    fg_color="#DC2626",
+                    hover_color="#B91C1C",
+                    text_color="#FFFFFF",
+                )
+            else:
+                self._mute_btn.configure(
+                    text="Mute",
+                    fg_color=_NAV_ACTIVE_BG,
+                    hover_color=("#C7D2FE", "#2E3554"),
+                    text_color=_NAV_ACTIVE_TEXT,
+                )
+        except Exception:
+            pass
+
+    def _persist_volume_now(self):
+        if self._vol_save_after_id is not None:
+            try:
+                self.after_cancel(self._vol_save_after_id)
+            except Exception:
+                pass
+            self._vol_save_after_id = None
+        appdata.save_settings(self.settings)
+
+    def _set_volume(self, value):
+        vol = max(0, min(100, int(round(float(value)))))
+        if vol > 0:
+            self._last_nonzero_vol = vol
+        self.settings["volume"] = vol
+        self._sync_volume_widgets(vol)
         if self._vol_save_after_id is not None:
             try:
                 self.after_cancel(self._vol_save_after_id)
@@ -825,21 +870,38 @@ class DecoyApp(ctk.CTk):
         self._vol_save_after_id = self.after(180, lambda: appdata.save_settings(self.settings))
 
     def _step_volume(self, delta):
-        cur = int(self.settings.get("volume", 80))
+        cur = max(0, min(100, int(self.settings.get("volume", 80))))
+        if delta < 0 and cur > 0:
+            self._last_nonzero_vol = cur
         nxt = max(0, min(100, cur + int(delta)))
+        if nxt > 0:
+            self._last_nonzero_vol = nxt
         self.settings["volume"] = nxt
         try:
             self.vol_slider.set(nxt)
-            self._vol_lbl.configure(text=f"{nxt}%")
         except Exception:
             pass
-        if self._vol_save_after_id is not None:
-            try:
-                self.after_cancel(self._vol_save_after_id)
-            except Exception:
-                pass
-            self._vol_save_after_id = None
-        appdata.save_settings(self.settings)
+        self._sync_volume_widgets(nxt)
+        self._persist_volume_now()
+
+    def _toggle_mute(self):
+        cur = max(0, min(100, int(self.settings.get("volume", 80))))
+        if cur > 0:
+            self._last_nonzero_vol = cur
+            nxt = 0
+        else:
+            nxt = max(5, min(100, int(getattr(self, "_last_nonzero_vol", 80) or 80)))
+        self.settings["volume"] = nxt
+        try:
+            self.vol_slider.set(nxt)
+        except Exception:
+            pass
+        self._sync_volume_widgets(nxt)
+        self._persist_volume_now()
+        try:
+            self._set_status("Audio muted (click Muted to restore)." if nxt == 0 else f"Audio restored to {nxt}%.")
+        except Exception:
+            pass
 
     def _reset_stats(self):
         if messagebox.askyesno("Reset stats", "Wipe ALL play counts and high scores?\n(This cannot be undone)"):

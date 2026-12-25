@@ -100,15 +100,33 @@ def harden_process_anti_dump() -> bool:
         return False
 
 
+_KNOWN_RE_TOOLS = frozenset({
+    "x64dbg.exe", "x32dbg.exe", "ollydbg.exe", "windbg.exe", "windbgx.exe",
+    "ida.exe", "ida64.exe", "idag.exe", "idag64.exe", "idaw.exe", "idaw64.exe",
+    "ghidra.exe", "dnspy.exe", "ilspy.exe", "dotpeek64.exe",
+    "cheatengine-x86_64.exe", "cheatengine-i386.exe", "cheatengine-x86_64-sse4-avx2.exe",
+    "processhacker.exe", "systeminformer.exe",
+    "procdump.exe", "procdump64.exe", "api-monitor-x64.exe", "apimonitor-x64.exe",
+    "radare2.exe", "cutter.exe", "wireshark.exe", "fiddler.exe", "httpdebuggerui.exe",
+})
+
+
 def is_debugger_or_re_attached() -> bool:
     """
     Detects native Win32 debuggers (IsDebuggerPresent / CheckRemoteDebuggerPresent)
-    or Python trace hooks. Automatically returns False inside unit test runners.
+    or Python trace hooks (sys.gettrace()). Automatically returns False inside unit
+    test runners.
     """
     try:
         import config
         if hasattr(config, "is_test_environment") and config.is_test_environment():
             return False
+    except Exception:
+        pass
+
+    try:
+        if sys.gettrace() is not None:
+            return True
     except Exception:
         pass
 
@@ -123,6 +141,63 @@ def is_debugger_or_re_attached() -> bool:
     except Exception:
         pass
     return False
+
+
+def detect_re_tools() -> list[str]:
+    """
+    Scans running Win32 processes via CreateToolhelp32Snapshot for well-known
+    reverse-engineering, debugging, and memory-dumping utilities.
+    Returns a sorted list of matched executable names (empty in test runners).
+    """
+    try:
+        import config
+        if hasattr(config, "is_test_environment") and config.is_test_environment():
+            return []
+    except Exception:
+        pass
+
+    if os.name != "nt":
+        return []
+
+    found: set[str] = set()
+    try:
+        from ctypes import wintypes
+        TH32CS_SNAPPROCESS = 0x00000002
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            return []
+        try:
+            pe = PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+            while ok:
+                exe = str(pe.szExeFile).strip().lower()
+                if exe in _KNOWN_RE_TOOLS:
+                    found.add(exe)
+                ok = k32.Process32NextW(snap, ctypes.byref(pe))
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
+        pass
+    return sorted(found)
 
 
 def offload_sensitive_ram(unload_ai_models: bool = False) -> dict[str, Any]:

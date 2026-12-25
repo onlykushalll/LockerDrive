@@ -33,7 +33,75 @@ def _get_bundle_root() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
-HERE = _get_bundle_root()
+_DLL_DIR_HANDLES = []
+
+
+def _to_long_path(path: str) -> str:
+    """Expands Windows 8.3 short paths (e.g. DEFAUL~1.L-H) to canonical long paths."""
+    if not path or os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buf_len = ctypes.windll.kernel32.GetLongPathNameW(path, None, 0)
+        if buf_len > 0:
+            buf = ctypes.create_unicode_buffer(buf_len + 1)
+            res = ctypes.windll.kernel32.GetLongPathNameW(path, buf, buf_len + 1)
+            if res > 0:
+                return buf.value
+    except Exception:
+        pass
+    return path
+
+
+def _prepare_frozen_runtime_paths():
+    """Ensures canonical long paths and DLL directories for pythonnet/clr_loader/WebView2."""
+    if not getattr(sys, "frozen", False):
+        return
+    # Avoid pythonnet falling back to missing coreclr on Windows
+    os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
+    for _k in list(os.environ.keys()):
+        if _k.startswith("PYTHONNET_CORECLR"):
+            os.environ.pop(_k, None)
+    base = _to_long_path(str(getattr(sys, "_MEIPASS", "")))
+    if not base or not os.path.isdir(base):
+        return
+    try:
+        sys._MEIPASS = base  # keep frozen base canonical for clr_loader/cffi
+    except Exception:
+        pass
+    for sub in (
+        base,
+        os.path.join(base, "clr_loader", "ffi", "dlls", "amd64"),
+        os.path.join(base, "pythonnet", "runtime"),
+        os.path.join(base, "webview", "lib"),
+        os.path.join(base, "webview", "lib", "runtimes", "win-x64", "native"),
+        os.path.join(base, "onnxruntime", "capi"),
+    ):
+        if os.path.isdir(sub):
+            try:
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(sub))
+            except OSError:
+                pass
+
+
+def _log_startup_error(tag: str, exc: BaseException):
+    try:
+        import traceback
+        data_dir = os.environ.get("KS_DATA_DIR") or os.path.join(
+            os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local"),
+            "KushalStudios",
+        )
+        os.makedirs(data_dir, exist_ok=True)
+        log_path = os.path.join(data_dir, "startup_error.log")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}: {type(exc).__name__}: {exc}\n")
+            f.write(traceback.format_exc())
+    except Exception:
+        pass
+
+
+_prepare_frozen_runtime_paths()
+HERE = _to_long_path(_get_bundle_root())
 for _p in (HERE, os.path.join(HERE, "engine"), os.path.join(HERE, "ui"), os.path.join(HERE, "FaceRecog-Engine")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -82,19 +150,35 @@ def _launch_decoy_studio(reuse_daemon: bool = False):
 
 def _launch_vault_gui(reuse_daemon: bool = False):
     try:
+        import anti_re
+        if anti_re.is_debugger_or_re_attached():
+            anti_re.offload_sensitive_ram(unload_ai_models=True)
+            return
+    except Exception:
+        pass
+    try:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Kushal.LockerDrive.Vault.v16")
     except Exception:
         pass
     _ensure_uac_upfront(reuse=reuse_daemon)
-    from ui.app import main as gui_main
-    gui_main()
+    try:
+        from ui.app import main as gui_main
+        gui_main()
+    except Exception as exc:
+        _log_startup_error("VAULT_GUI", exc)
+        raise
 
 
 def main():
     if getattr(sys, "frozen", False) and not os.environ.get("KS_DATA_DIR"):
         _local_base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
         os.environ["KS_DATA_DIR"] = os.path.join(_local_base, "KushalStudios")
+    try:
+        import anti_re
+        anti_re.harden_process_anti_dump()
+    except Exception:
+        pass
 
     args = _normalize_argv(sys.argv[1:])
     arg = args[0] if args else ""

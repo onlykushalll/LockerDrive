@@ -28,6 +28,61 @@ import shutil
 import atexit
 import threading
 import functools
+
+_DLL_DIR_HANDLES = []
+
+
+def _to_long_path(path: str) -> str:
+    if not path or os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buf_len = ctypes.windll.kernel32.GetLongPathNameW(path, None, 0)
+        if buf_len > 0:
+            buf = ctypes.create_unicode_buffer(buf_len + 1)
+            if ctypes.windll.kernel32.GetLongPathNameW(path, buf, buf_len + 1) > 0:
+                return buf.value
+    except Exception:
+        pass
+    return path
+
+
+def _harden_dll_search():
+    try:
+        import ctypes
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR = 0x00000200
+        LOAD_LIBRARY_SEARCH_USER_DIRS = 0x00000400
+        LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
+        flags = (LOAD_LIBRARY_SEARCH_SYSTEM32
+                 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+                 | LOAD_LIBRARY_SEARCH_USER_DIRS)
+        ok = bool(ctypes.windll.kernel32.SetDefaultDllDirectories(flags))
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
+            mei = _to_long_path(str(sys._MEIPASS))
+            try:
+                sys._MEIPASS = mei
+            except Exception:
+                pass
+            for sub in (
+                mei,
+                os.path.join(mei, "clr_loader", "ffi", "dlls", "amd64"),
+                os.path.join(mei, "pythonnet", "runtime"),
+                os.path.join(mei, "webview", "lib"),
+                os.path.join(mei, "webview", "lib", "runtimes", "win-x64", "native"),
+                os.path.join(mei, "onnxruntime", "capi"),
+            ):
+                if os.path.isdir(sub):
+                    try:
+                        _DLL_DIR_HANDLES.append(os.add_dll_directory(sub))
+                    except OSError:
+                        pass
+        return ok
+    except Exception:
+        return False
+
+
+_harden_dll_search()
 import webview
 
 ENGINE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "engine")
@@ -488,6 +543,15 @@ class Api:
 
     def _do_unlock(self):
         with self._vault_lock:
+            try:
+                import anti_re
+                if anti_re.is_debugger_or_re_attached():
+                    import access_log
+                    anti_re.offload_sensitive_ram(unload_ai_models=False)
+                    access_log.record("ANTI_RE", "DEBUGGER_BLOCKED")
+                    return {"ok": False, "message": "DEBUGGER_DETECTED"}
+            except Exception:
+                pass
             import vault_mount
             ok, msg = vault_mount.unlock()
             if ok:
@@ -861,11 +925,19 @@ class Api:
         except Exception:
             checks["rust_core"] = False
             checks["working_set_mb"] = -1.0
+        try:
+            import anti_re
+            checks["anti_re_clean"] = not anti_re.is_debugger_or_re_attached()
+            checks["re_tools_detected"] = anti_re.detect_re_tools()
+        except Exception:
+            checks["anti_re_clean"] = True
+            checks["re_tools_detected"] = []
         failed = []
         if not checks["dpapi_secret"]: failed.append("Key Seal")
         if not checks["pin_state_ok"]: failed.append("PIN State")
         if not checks["models_intact"]: failed.append("Face Models")
         if not checks["audit_chain_intact"]: failed.append("Audit Log")
+        if not checks["anti_re_clean"]: failed.append("Debugger")
         checks["failed"] = failed
         return {"ok": True, "checks": checks}
 
@@ -1596,39 +1668,6 @@ def _apply_capture_protection():
             ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
     except Exception:
         pass
-
-
-_DLL_DIR_HANDLES = []
-
-
-def _harden_dll_search():
-    try:
-        import ctypes
-        LOAD_LIBRARY_SEARCH_APPLICATION_DIR = 0x00000200
-        LOAD_LIBRARY_SEARCH_USER_DIRS = 0x00000400
-        LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
-        flags = (LOAD_LIBRARY_SEARCH_SYSTEM32
-                 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR
-                 | LOAD_LIBRARY_SEARCH_USER_DIRS)
-        ok = bool(ctypes.windll.kernel32.SetDefaultDllDirectories(flags))
-        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-            mei = str(sys._MEIPASS)
-            for sub in (
-                mei,
-                os.path.join(mei, "clr_loader", "ffi", "dlls", "amd64"),
-                os.path.join(mei, "pythonnet", "runtime"),
-                os.path.join(mei, "webview", "lib"),
-                os.path.join(mei, "webview", "lib", "runtimes", "win-x64", "native"),
-                os.path.join(mei, "onnxruntime", "capi"),
-            ):
-                if os.path.isdir(sub):
-                    try:
-                        _DLL_DIR_HANDLES.append(os.add_dll_directory(sub))
-                    except OSError:
-                        pass
-        return ok
-    except Exception:
-        return False
 
 
 def _start_session_watcher(api):

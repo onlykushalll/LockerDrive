@@ -60,8 +60,15 @@ fn main() {
             cmd.env("KS_DATA_DIR", data_dir);
         }
     }
-    // Never inherit PyInstaller temp environment variables
+    // Never inherit PyInstaller temp or conflicting .NET runtime env vars
+    for (k, _) in env::vars_os() {
+        let ks = k.to_string_lossy();
+        if ks.starts_with("_PYI_") || ks == "_MEIPASS2" || ks.starts_with("PYTHONNET_CORECLR") {
+            cmd.env_remove(&k);
+        }
+    }
     cmd.env("PYINSTALLER_RESET_ENVIRONMENT", "1");
+    cmd.env("PYTHONNET_RUNTIME", "netfx");
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::null());
