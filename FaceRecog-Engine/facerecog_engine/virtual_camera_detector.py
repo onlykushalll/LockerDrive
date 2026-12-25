@@ -166,7 +166,9 @@ class VirtualCameraDetector:
     def _get_camera_name(self, camera_index: int) -> Optional[str]:
         if os.name != "nt":
             return None
-        try:
+        import shutil
+        if shutil.which("wmic"):
+          try:
             result = subprocess.run(
                 ["wmic", "path", "Win32_PnPEntity", "where", "PNPClass='Camera'", "get", "Name", "/format:list"],
                 capture_output=True, text=True, timeout=3, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
@@ -180,7 +182,7 @@ class VirtualCameraDetector:
                 return names[camera_index]
             if names:
                 return names[0]
-        except Exception:
+          except Exception:
             pass
 
         try:

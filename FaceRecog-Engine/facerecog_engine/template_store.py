@@ -81,7 +81,9 @@ class TemplateStore:
         if data.get("format") == "fre_v2":
             uid = str(data.get("user_id", "owner"))
             vecs = self.validate_vectors(data.get("vectors", []))
-            if self.secret_key and "hmac" in data:
+            if self.secret_key:
+                if "hmac" not in data:
+                    raise ValueError("Template store missing HMAC signature")
                 body_b = json.dumps({uid: vecs}, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 k2 = hashlib.pbkdf2_hmac("sha256", self.secret_key.encode("utf-8"), b"FaceRecogEngine.TemplateStore.v2", 60000)
                 exp2 = "H2:" + hmac.new(k2, body_b, hashlib.sha256).hexdigest()
@@ -101,7 +103,9 @@ class TemplateStore:
             raise ValueError("Unsupported template store format")
 
         users = data.get("users", {})
-        if self.secret_key and "hmac" in data:
+        if self.secret_key:
+            if "hmac" not in data:
+                raise ValueError("Template store missing HMAC signature")
             body_b = json.dumps(users, sort_keys=True, separators=(",", ":")).encode("utf-8")
             expected = self._compute_hmac(body_b)
             if expected and not hmac.compare_digest(str(data["hmac"]), expected):
@@ -138,10 +142,7 @@ class TemplateStore:
         """Saves or updates a specific appearance profile (`primary`, `alternate`, `low_light`)."""
         with self._lock:
             validated = self.validate_vectors(vectors)
-            try:
-                env = self._read_raw_envelope() if self.exists() else {"format": "fre_v3", "users": {}}
-            except Exception:
-                env = {"format": "fre_v3", "users": {}}
+            env = self._read_raw_envelope() if self.exists() else {"format": "fre_v3", "users": {}}
 
             users = env.setdefault("users", {})
             u_entry = users.setdefault(user_id, {"profiles": {}, "golden_anchors": {}})
@@ -199,6 +200,8 @@ class TemplateStore:
             anchor_raw = u_entry.get("golden_anchors", {}).get(profile_name, raw_vecs[0])
             anchor = l2_normalize(np.asarray(anchor_raw, dtype=np.float32))
             updated = update_adaptive_centroid(raw_vecs, new_embedding, alpha=alpha, golden_anchor=anchor)
+            if len(updated) == len(raw_vecs) and np.allclose(raw_vecs[-1], updated[-1], atol=1e-6):
+                return False
             u_entry["profiles"][profile_name] = self.validate_vectors(updated)
             self._write_raw_envelope(users)
             return True

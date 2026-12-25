@@ -128,6 +128,15 @@ class FaceRecognizer:
         if hasattr(face, "normed_embedding") and face.normed_embedding is not None:
             return self._normalize(face.normed_embedding)
 
+        # Direct Pure-ONNX extraction without re-running full-frame SCRFD detection
+        if self._app is not None and hasattr(self._app, "extract_embedding"):
+            try:
+                emb = self._app.extract_embedding(frame, face)
+                if emb is not None:
+                    return self._normalize(emb)
+            except Exception:
+                pass
+
         # Direct ArcFace ONNX extraction via _app.rec_model if available
         if self._app is not None and hasattr(self._app, "rec_model") and self._app.rec_model is not None:
             try:
@@ -166,14 +175,22 @@ class FaceRecognizer:
         the unit sphere S^511. Eliminates directional side-lighting shadows.
         """
         base_emb = self.get_embedding(frame, face)
-        if self._app is None or not hasattr(self._app, "rec_model") or self._app.rec_model is None:
+        if self._app is None:
             return base_emb
 
         try:
-            rec_mod = self._app.rec_model
-            sess = getattr(rec_mod, "session", None)
-            in_name = getattr(rec_mod, "input_name", None)
-            out_names = getattr(rec_mod, "output_names", None)
+            sess = None
+            in_name = None
+            out_names = None
+            if hasattr(self._app, "rec_model") and self._app.rec_model is not None:
+                rec_mod = self._app.rec_model
+                sess = getattr(rec_mod, "session", None)
+                in_name = getattr(rec_mod, "input_name", None)
+                out_names = getattr(rec_mod, "output_names", None)
+            elif hasattr(self._app, "rec_sess") and self._app.rec_sess is not None:
+                sess = self._app.rec_sess
+                in_name = getattr(self._app, "rec_in_name", None)
+                out_names = None
             if sess is None or in_name is None:
                 return base_emb
 
@@ -229,7 +246,14 @@ class FaceRecognizer:
 
     @staticmethod
     def compute_similarity(emb1: np.ndarray, emb2: np.ndarray) -> float:
-        """True cosine similarity on S^511 (resistant to scaled-template attacks)."""
+        """True cosine similarity on S^511 (Rust-accelerated when locker_core.dll is loaded)."""
+        try:
+            import native_core
+            rust_sim = native_core.cosine_similarity(emb1, emb2)
+            if rust_sim is not None:
+                return float(rust_sim) if math.isfinite(rust_sim) else 0.0
+        except Exception:
+            pass
         n1 = float(np.linalg.norm(emb1))
         n2 = float(np.linalg.norm(emb2))
         if n1 < 1e-12 or n2 < 1e-12 or not (np.isfinite(n1) and np.isfinite(n2)):
@@ -242,10 +266,15 @@ class FaceRecognizer:
         scores = [self.compute_similarity(embedding, t) for t in templates]
         best = max(scores)
 
-        # Calibrate raw ArcFace (w600k_r50.onnx) genuine distribution [0.48..0.75] -> [0.75..0.95]
-        # while leaving impostor scores (<0.48) untouched.
-        if not self.has_adaface and 0.48 <= best < 0.75:
-            best = 0.75 + (best - 0.48) * (0.20 / 0.27)
+        # Smooth continuous piecewise calibration for raw ArcFace (w600k_r50.onnx):
+        #   <0.48 -> untouched (impostors stay low)
+        #   [0.48..0.75] -> [0.75..0.95]
+        #   [0.75..1.00] -> [0.95..1.00] (eliminates old discontinuity cliff at 0.75)
+        if not self.has_adaface:
+            if 0.48 <= best < 0.75:
+                best = 0.75 + (best - 0.48) * (0.20 / 0.27)
+            elif best >= 0.75:
+                best = 0.95 + (min(1.0, best) - 0.75) * (0.05 / 0.25)
 
         # Multi-pose + Weiszfeld Master Centroid consensus boost
         if len(scores) >= 6:

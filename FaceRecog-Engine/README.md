@@ -1,4 +1,4 @@
-# 🛡️ FaceRecog-Engine v2.0
+# 🛡️ FaceRecog-Engine v3.0
 
 > **Standalone 12-Layer Passive Anti-Spoofing & 3D Multi-Angle Biometric Authentication SDK**
 > Engineered as a zero-cloud, drop-in biometric security SDK for desktop and edge applications (LockerDrive, TAALA-2KEN, and custom Python apps). Runs 100% offline on Python 3.10–3.14+.
@@ -9,7 +9,7 @@
 
 ---
 
-## ✨ Key Capabilities in v2.0
+## ✨ Key Capabilities in v3.0
 
 * **⚡ 4-Way Parallel-Sequential ONNX Model Loader (`create_parallel`):** Loads RetinaFace (`det_10g.onnx`), ArcFace (`w600k_r50.onnx`), MiniFASNetV2 (`antispoof_minifasv2.onnx`), and MiDaS 3D Depth (`midas_v21_small_256.onnx`) concurrently while skipping unused InsightFace models and bypassing Windows Smart App Control `simsimd` blocks.
 * **🌐 9-Angle 360° Hemisphere Multi-Frame Burst Enrollment (`BiometricEnroller`):**

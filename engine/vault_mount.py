@@ -23,6 +23,18 @@ _DAEMON_IPC_DIR = os.path.join(
 )
 
 
+def clean_frozen_env() -> dict[str, str]:
+    """Returns a copy of os.environ configured so a spawned frozen one-file EXE
+    always unpacks its own isolated _MEI temp directory instead of sharing the
+    parent's (which the parent deletes on exit)."""
+    env = os.environ.copy()
+    for k in list(env.keys()):
+        if k.startswith("_PYI_") or k == "_MEIPASS2":
+            env.pop(k, None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _ps_quote(path: str) -> str:
     return str(path).replace("'", "''")
 
@@ -105,15 +117,38 @@ def ensure_elevated_daemon(timeout_s: float = 25.0, force_restart: bool = False)
             work_dir = os.path.dirname(HELPER_PATH)
 
         launched = False
+        user_cancelled = False
+        _saved_pyi_env = {}
         try:
+            # Ensure child frozen EXE unpacks into its own isolated _MEI dir (never shares parent's!)
+            if getattr(sys, "frozen", False):
+                for _k in list(os.environ.keys()):
+                    if _k.startswith("_PYI_") or _k == "_MEIPASS2":
+                        _saved_pyi_env[_k] = os.environ.pop(_k)
+                _saved_pyi_env["PYINSTALLER_RESET_ENVIRONMENT"] = os.environ.get("PYINSTALLER_RESET_ENVIRONMENT")
+                os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
             # Native Win32 UAC elevation (instant UAC dialog, zero PowerShell startup lag)
             rc = ctypes.windll.shell32.ShellExecuteW(
                 None, "runas", exe, params, work_dir, 0
             )
             if int(rc) > 32:
                 launched = True
+            elif int(rc) == 5:
+                # SE_ERR_ACCESSDENIED: user explicitly clicked Cancel on UAC prompt
+                user_cancelled = True
         except Exception:
             launched = False
+        finally:
+            if _saved_pyi_env:
+                for _k, _v in _saved_pyi_env.items():
+                    if _v is None:
+                        os.environ.pop(_k, None)
+                    else:
+                        os.environ[_k] = _v
+
+        if user_cancelled:
+            _try_remove(token_seed_path)
+            return False
 
         if not launched:
             if getattr(sys, "frozen", False):
@@ -129,12 +164,13 @@ def ensure_elevated_daemon(timeout_s: float = 25.0, force_restart: bool = False)
                     ["powershell", "-NoProfile", "-Command", ps_command],
                     timeout=timeout_s,
                     capture_output=True,
+                    env=clean_frozen_env(),
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except Exception:
                 return False
 
-        deadline = time.time() + 12.0
+        deadline = time.time() + max(12.0, float(timeout_s))
         while time.time() < deadline:
             if is_daemon_running():
                 return True
@@ -233,8 +269,10 @@ def _run_elevated_helper(action: str, timeout_s: float = 40, **kwargs) -> str:
         daemon_res = _call_daemon(action, timeout_s=timeout_s, **kwargs)
         if daemon_res is not None:
             return daemon_res
+        if action not in ("unlock", "lock"):
+            return "FAILED: elevated daemon unavailable (restart app and accept UAC prompt)"
 
-    # 2. Fallback: single-shot Start-Process -Verb RunAs with nonce result file
+    # 2. Fallback (unlock/lock only): single-shot Start-Process -Verb RunAs with nonce result file
     nonce = secrets.token_hex(16)
     result_path = os.path.join(
         tempfile.gettempdir(), f"LockerDrive_helper_{nonce}.txt"
@@ -258,6 +296,7 @@ def _run_elevated_helper(action: str, timeout_s: float = 40, **kwargs) -> str:
             ["powershell", "-NoProfile", "-Command", ps_command],
             timeout=timeout_s,
             capture_output=True,
+            env=clean_frozen_env(),
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000),
         )
     except subprocess.TimeoutExpired:
@@ -334,9 +373,20 @@ def unlock() -> tuple[bool, str]:
 
 
 def lock() -> tuple[bool, str]:
-    result = _run_elevated_helper("lock")
+    result = _run_elevated_helper("lock", timeout_s=50.0)
     if result == "SUCCESS":
         return True, "LOCKED"
+    if "timed out" in str(result).lower():
+        try:
+            import config
+            mnt = config.CONFIG.mount_letter
+        except Exception:
+            mnt = "V"
+        if not is_vault_mounted(mnt):
+            return True, "LOCKED"
+        result = _run_elevated_helper("lock", timeout_s=55.0)
+        if result == "SUCCESS" or not is_vault_mounted(mnt):
+            return True, "LOCKED"
     return False, f"LOCK_FAILED: {result}"
 
 
@@ -359,7 +409,7 @@ def provision_new_vault(vhdx_path: str, size_gb: int, drive_letter: str, passwor
     if not is_daemon_running():
         ensure_elevated_daemon()
     pw_b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
-    res = _run_elevated_helper("provision", vhdx_path=vhdx_path, size_gb=size_gb, drive_letter=drive_letter, password_b64=pw_b64)
+    res = _run_elevated_helper("provision", timeout_s=180.0, vhdx_path=vhdx_path, size_gb=size_gb, drive_letter=drive_letter, password_b64=pw_b64)
     if res and res.startswith("SUCCESS:"):
         rk = res.split(":", 1)[1].strip()
         return True, rk
@@ -371,7 +421,7 @@ def provision_new_vault(vhdx_path: str, size_gb: int, drive_letter: str, passwor
 def expand_vault_storage(vhdx_path: str, new_size_gb: int, drive_letter: str = "V") -> tuple[bool, str]:
     if not is_daemon_running():
         ensure_elevated_daemon()
-    res = _run_elevated_helper("expand", vhdx_path=vhdx_path, new_size_gb=new_size_gb, drive_letter=drive_letter)
+    res = _run_elevated_helper("expand", timeout_s=180.0, vhdx_path=vhdx_path, new_size_gb=new_size_gb, drive_letter=drive_letter)
     if res == "SUCCESS":
         return True, "SUCCESS"
     return False, res
@@ -392,3 +442,56 @@ def set_folder_cloak(host_dir: str, hide: bool = True) -> tuple[bool, str]:
 
 def toggle_stealth_cloak(host_dir: str, hide: bool = True) -> tuple[bool, str]:
     return set_folder_cloak(host_dir, hide)
+
+
+def check_host_protection(host_dir: str, vhdx_path: str | None = None) -> dict:
+    """Read-only inspection of host vault folder & VHDX stealth + NTFS ACL hardening."""
+    import ctypes
+    res = {
+        "exists": False,
+        "hidden": False,
+        "system": False,
+        "not_indexed": False,
+        "vhdx_hidden": False,
+        "acl_hardened": False,
+        "score": 0,
+    }
+    try:
+        if not host_dir or not os.path.exists(host_dir):
+            return res
+        res["exists"] = True
+        attrs = ctypes.windll.kernel32.GetFileAttributesW(host_dir)
+        if attrs != -1:
+            res["hidden"] = bool(attrs & 0x02)
+            res["system"] = bool(attrs & 0x04)
+            res["not_indexed"] = bool(attrs & 0x2000)
+        vp = vhdx_path or os.path.join(host_dir, "lockerdrive.vhdx")
+        if os.path.exists(vp):
+            va = ctypes.windll.kernel32.GetFileAttributesW(vp)
+            if va != -1:
+                res["vhdx_hidden"] = bool((va & 0x02) and (va & 0x04))
+            try:
+                proc = subprocess.run(
+                    ["icacls", vp],
+                    capture_output=True, text=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
+                out = (proc.stdout or "").lower()
+                if proc.returncode != 0 and "access is denied" in (proc.stderr or out).lower():
+                    res["acl_hardened"] = True
+                elif out:
+                    has_broad = any(t in out for t in ("builtin\\users", "everyone", "authenticated users"))
+                    has_admin = ("administrators" in out) or ("nt authority\\system" in out)
+                    res["acl_hardened"] = (not has_broad) and has_admin
+            except Exception:
+                pass
+        score = 0
+        if res["hidden"]: score += 20
+        if res["system"]: score += 20
+        if res["not_indexed"]: score += 15
+        if res["vhdx_hidden"]: score += 20
+        if res["acl_hardened"]: score += 25
+        res["score"] = score
+    except Exception:
+        pass
+    return res

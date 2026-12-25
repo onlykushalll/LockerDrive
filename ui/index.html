@@ -347,6 +347,7 @@
   .enroll-progress-bar-fill { height: 100%; width: 0%; background: var(--success); transition: width 0.15s ease; }
 
   /* ---------- Full-Width Apple macOS Sequoia Dashboard ---------- */
+  .panel { gap: 14px; }
   .card-dashboard {
     width: 432px; height: min(668px, calc(100% - 16px));
     display: flex; flex-direction: column; overflow: hidden;
@@ -413,7 +414,7 @@
   .apple-row:last-child { border-bottom: none; }
   .apple-row-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .apple-row-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
-  .apple-row-sub { font-size: 11px; color: var(--text-dim); line-height: 1.35; }
+  .apple-row-sub { font-size: 11px; color: var(--text-faint); line-height: 1.3; }
 
   .metric-tiles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   .metric-tile {
@@ -651,24 +652,6 @@
   }
   #info-modal-btn:hover { color: var(--accent); border-color: var(--accent); transform: scale(1.05); }
 
-  #arch-info-modal {
-    position: fixed; inset: 0; z-index: 2100;
-    background: rgba(10, 10, 14, 0.62);
-    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-    display: flex; align-items: center; justify-content: center;
-    opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
-  }
-  #arch-info-modal.open { opacity: 1; pointer-events: auto; }
-  .arch-modal-card {
-    width: 380px; padding: 24px; border-radius: 22px;
-    background: var(--glass-card-bg); border: 1px solid var(--stroke);
-    box-shadow: var(--shadow-card); text-align: center;
-    display: flex; flex-direction: column; align-items: center; gap: 12px;
-    transform: translateY(14px) scale(0.96);
-    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  #arch-info-modal.open .arch-modal-card { transform: translateY(0) scale(1); }
-
   /* Smart Security Command Center Styles */
   .posture-hero {
     display: flex; align-items: center; justify-content: space-between;
@@ -726,6 +709,26 @@
     text-align: center; line-height: 1.2;
   }
 
+
+.vault-tabs-bar { display:flex; gap:4px; background:rgba(120,120,128,0.12); padding:3px; border-radius:10px; }
+.vault-tab-btn { flex:1; border:none; background:transparent; color:var(--text-dim); font-size:11.5px; font-weight:600; padding:5px 8px; border-radius:7px; cursor:pointer; transition:all 0.16s ease; }
+.vault-tab-btn.active { background:var(--surface-solid, #fff); color:var(--text); box-shadow:0 1px 4px rgba(0,0,0,0.12); }
+.vault-browser-toolbar { display:flex; gap:5px; align-items:center; }
+.vault-browser-toolbar input { flex:1; padding:5px 8px; font-size:11.5px; border-radius:8px; letter-spacing:0; }
+.vault-crumb { font-size:11px; color:var(--accent); font-weight:600; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px; }
+.vault-browser-list { display:flex; flex-direction:column; gap:3px; max-height:142px; overflow-y:auto; padding-right:2px; }
+.vfile-row { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 7px; border-radius:8px; background:rgba(120,120,128,0.06); font-size:11.5px; }
+.vfile-row:hover { background:rgba(120,120,128,0.13); }
+.vfile-main { display:flex; align-items:center; gap:6px; min-width:0; flex:1; cursor:pointer; }
+.vfile-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-weight:500; }
+.vfile-meta { font-size:10px; color:var(--text-faint); white-space:nowrap; }
+.vfile-actions { display:flex; gap:3px; flex-shrink:0; }
+.vact-btn { border:none; border-radius:6px; padding:2px 6px; font-size:10px; font-weight:700; cursor:pointer; background:rgba(120,120,128,0.16); color:var(--text); }
+.vact-btn:hover { background:rgba(0,113,227,0.18); color:var(--accent); }
+.vact-btn.danger:hover, .vact-btn.armed { background:#FF3B30; color:#fff; }
+.vbadge-enc { font-size:9px; font-weight:700; padding:1px 4px; border-radius:4px; background:rgba(40,205,65,0.18); color:var(--success); }
+.vault-notes-area { width:100%; min-height:112px; resize:vertical; font-size:11.5px; line-height:1.45; padding:8px 10px; border-radius:9px; border:1px solid var(--ink-line); background:rgba(120,120,128,0.07); color:var(--text); font-family:inherit; }
+.passgen-output { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12.5px; font-weight:700; padding:8px 10px; border-radius:9px; background:rgba(120,120,128,0.10); color:var(--text); word-break:break-all; min-height:34px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
 </style>
 </head>
 <body>
@@ -739,26 +742,7 @@
 </div>
 
 
-<button id="info-modal-btn" title="LockerDrive Architecture & Security Specs" aria-label="Architecture Info" onclick="toggleArchInfoModal(true)">i</button>
-
-<div id="arch-info-modal" aria-hidden="true" onclick="if(event.target===this) toggleArchInfoModal(false)">
-  <div class="arch-modal-card">
-    <div class="wordmark-badge">LockerDrive v10.0 Architecture</div>
-    <h3 style="font-size:16px;font-weight:700;color:var(--text);">Hardware-Accelerated BitLocker Vault</h3>
-    <p style="font-size:12px;color:var(--text-dim);line-height:1.5;">
-      LockerDrive protects your files inside a real BitLocker XTS-AES-256 VHDX volume. Your 6-angle 3D TrueDepth Face ID templates, Argon2id PIN state, and 96-bit recovery key are DPAPI-wrapped and HMAC-SHA256 bound to your vault secret with an off-drive witness in %LOCALAPPDATA%.
-    </p>
-    <div class="chip-row">
-      <span class="mini-chip">BitLocker XTS-AES-256</span>
-      <span class="mini-chip">12-Layer Anti-Spoof</span>
-      <span class="mini-chip">Argon2id + DPAPI</span>
-      <span class="mini-chip">Zero-Prompt UAC Daemon</span>
-      <span class="mini-chip">Win+L & USB Kill-Switch</span>
-    </div>
-    <div style="font-size:10.5px;color:var(--text-faint);">Engineered by Kushal · Runs 100% Offline on KUSHALPC</div>
-    <button type="button" class="btn btn-primary btn-block" onclick="toggleArchInfoModal(false)">Done</button>
-  </div>
-</div>
+<!-- Info modal removed for a cleaner UI -->
 
 <div id="backdrop"></div>
 
@@ -775,12 +759,12 @@
       <circle cx="16" cy="19.5" r="2.2" fill="#33373B"/>
       <path d="M14.8 20.5H17.2L17.9 25.2H14.1L14.8 20.5Z" fill="#33373B"/>
     </svg>
-    <div id="transition-title" style="font-size:16px;font-weight:700;">Sealing Vault...</div>
-    <div id="transition-subtitle" style="font-size:12px;color:#98989D;">BitLocker XTS-AES-256 Guard</div>
+    <div id="transition-title" style="font-size:16px;font-weight:700;">Locking Vault...</div>
+    <div id="transition-subtitle" style="font-size:12px;color:#98989D;">Securing your drive</div>
     <div class="transition-steps" id="transition-steps-box">
-      <div class="t-step active" id="tstep-1"><span>●</span><span>Locking BitLocker XTS-AES-256 volume...</span></div>
-      <div class="t-step" id="tstep-2"><span>○</span><span>Cloaking VHDX container (+h +s)...</span></div>
-      <div class="t-step" id="tstep-3"><span>○</span><span>Dismounting virtual drive V:\...</span></div>
+      <div class="t-step active" id="tstep-1"><span>●</span><span>Locking volume...</span></div>
+      <div class="t-step" id="tstep-2"><span>○</span><span>Hiding container...</span></div>
+      <div class="t-step" id="tstep-3"><span>○</span><span>Dismounting drive...</span></div>
     </div>
   </div>
 </div>
@@ -790,64 +774,62 @@
   <!-- 1. Loading View -->
   <div id="view-loading" class="view">
     <div class="glass-card card-compact">
-      <div class="wordmark-badge">LockerDrive Security</div>
-      <div id="status-text" style="font-size:14px;font-weight:600;color:var(--text-dim);">Starting Vault Engine...</div>
+      <div class="wordmark-badge">LockerDrive</div>
+      <div id="status-text" style="font-size:14px;font-weight:600;color:var(--text-dim);">Starting...</div>
     </div>
   </div>
 
   <!-- 2. Drive & Volume Selector View -->
   <div id="view-no-drive" class="view hidden" inert aria-hidden="true">
     <div class="glass-card card-compact">
-      <div class="wordmark-badge">Drive & Volume Setup</div>
+      <div class="wordmark-badge">Select Drive</div>
       <div class="icon-tile"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span></div>
-      <p id="no-drive-desc">Select a connected drive below to open an existing vault or initialize a new BitLocker XTS-AES-256 volume.</p>
+      <p id="no-drive-desc">Pick a drive to open or create a vault.</p>
 
       <div class="apple-group" style="width:100%;">
         <div class="apple-row">
           <div class="apple-row-info">
-            <span class="apple-row-title">Vault Host Drive</span>
-            <span class="apple-row-sub">Physical USB or local disk</span>
+            <span class="apple-row-title">Host Drive</span>
           </div>
           <select id="no-drive-select" aria-label="Select Target Drive" style="width:185px;"></select>
         </div>
         <div class="apple-row">
           <div class="apple-row-info">
-            <span class="apple-row-title">New Vault Capacity (GB)</span>
-            <span class="apple-row-sub">Virtual decrypted drive</span>
+            <span class="apple-row-title">Capacity (GB)</span>
           </div>
           <div style="display:flex;gap:6px;align-items:center;">
             <select id="no-drive-mount-select" class="hidden">
               <option value="V">V:\</option><option value="Z">Z:\</option><option value="X">X:\</option><option value="W">W:\</option>
             </select>
-            <input type="number" id="no-drive-size-gb" value="20" min="2" max="500" style="width:68px;padding:6px;font-size:12.5px;letter-spacing:0;" title="New Vault Size in GB">
+            <input type="number" id="no-drive-size-gb" value="20" min="2" max="1024" style="width:72px;padding:6px;font-size:12.5px;letter-spacing:0;" title="New Vault Size in GB">
           </div>
         </div>
       </div>
 
       <div class="btn-row-split">
-        <button class="btn btn-glass" onclick="applyDriveSelectionFromNoDrive()">Use Selected Drive</button>
-        <button class="btn btn-glass" onclick="toggleProvisionBox()">Initialize / Register…</button>
+        <button class="btn btn-glass" onclick="applyDriveSelectionFromNoDrive()">Use Drive</button>
+        <button class="btn btn-glass" onclick="toggleProvisionBox()">New / Link Vault</button>
       </div>
 
       <div id="no-drive-provision-box" class="hidden" style="width:100%;display:flex;flex-direction:column;gap:7px;">
-        <input type="password" id="provision-vault-pw" placeholder="BitLocker Vault Password (6+ chars)" style="letter-spacing:0.06em;">
+        <input type="password" id="provision-vault-pw" placeholder="Vault password (6+ chars)" style="letter-spacing:0.06em;">
         <div class="btn-row-split">
-          <button class="btn btn-primary" onclick="submitCreateVaultVolume()">Create New VHDX</button>
-          <button class="btn btn-glass" onclick="submitRegisterSecretFromNoDrive()">Link Existing VHDX</button>
+          <button class="btn btn-primary" onclick="submitCreateVaultVolume()">Create Vault</button>
+          <button class="btn btn-glass" onclick="submitRegisterSecretFromNoDrive()">Link Existing</button>
         </div>
       </div>
 
       <div id="no-drive-msg" style="font-size:11.5px;color:var(--accent);min-height:16px;font-weight:500;"></div>
-      <button class="btn btn-primary btn-block" id="recheck-drive-btn" onclick="recheckStatus()">Refresh Drives & Check Again</button>
+      <button class="btn btn-primary btn-block" id="recheck-drive-btn" onclick="recheckStatus()">Refresh Drives</button>
     </div>
   </div>
 
   <!-- 3. First-Time PIN Setup View -->
   <div id="view-setup" class="view hidden" inert aria-hidden="true">
     <div class="glass-card card-compact">
-      <div class="wordmark-badge">First-Time Setup</div>
+      <div class="wordmark-badge">Set PIN</div>
       <div class="icon-tile"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span></div>
-      <p>Choose a 4–12 digit numeric PIN for your vault.</p>
+      <p>Choose a 4–12 digit PIN.</p>
       <div class="input-wrap">
         <input type="password" id="setup-pin" placeholder="Choose PIN (4–12 digits)" inputmode="numeric" maxlength="12" oninput="conditionPinInput(this, 'setup-pin-len')" onkeydown="if(event.key==='Enter') document.getElementById('setup-pin-confirm').focus()">
         <span id="setup-pin-len" class="pin-len-pill">0/4+</span>
@@ -865,8 +847,8 @@
   <!-- 4. Recovery Code Display View -->
   <div id="view-recovery-code" class="view hidden" inert aria-hidden="true">
     <div class="glass-card card-compact">
-      <div class="wordmark-badge">Emergency Recovery Key</div>
-      <p>Write this 96-bit recovery key down somewhere safe off this drive. It will not be shown again.</p>
+      <div class="wordmark-badge">Recovery Key</div>
+      <p>Save this key somewhere safe off this drive. It won't be shown again.</p>
       <div id="recovery-code-display" aria-live="polite"></div>
       <button class="btn btn-glass btn-block" onclick="copyRecoveryCode()"><span id="copy-recovery-lbl">Copy to Clipboard</span></button>
       <button class="btn btn-primary btn-block" onclick="acknowledgeRecoveryCode()">I've Saved It</button>
@@ -876,7 +858,7 @@
   <!-- 5. Locked / Face ID + PIN View -->
   <div id="view-locked" class="view hidden" inert aria-hidden="true">
     <div class="glass-card card-locked">
-      <div class="wordmark-badge" id="lock-header-badge"><svg class="padlock-svg" viewBox="0 0 32 32" fill="none"><g class="padlock-shackle"><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4V4C12.41 4 9.5 6.91 9.5 10.5V14Z" fill="#B8BDC2"/><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#B3B7BD" stroke-width="3.2" stroke-linecap="round"/><path d="M16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#8C9198" stroke-width="3.2" stroke-linecap="round"/></g><rect x="5" y="13" width="22" height="16" rx="3.5" fill="#F5B016"/><path d="M16 13H23.5C25.43 13 27 14.57 27 16.5V25.5C27 27.43 25.43 29 23.5 29H16V13Z" fill="#D6920B"/><circle cx="16" cy="19.5" r="2.2" fill="#33373B"/><path d="M14.8 20.5H17.2L17.9 25.2H14.1L14.8 20.5Z" fill="#33373B"/></svg><span>LockerDrive Biometric Guard</span></div>
+      <div class="wordmark-badge" id="lock-header-badge"><svg class="padlock-svg" viewBox="0 0 32 32" fill="none"><g class="padlock-shackle"><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4V4C12.41 4 9.5 6.91 9.5 10.5V14Z" fill="#B8BDC2"/><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#B3B7BD" stroke-width="3.2" stroke-linecap="round"/><path d="M16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#8C9198" stroke-width="3.2" stroke-linecap="round"/></g><rect x="5" y="13" width="22" height="16" rx="3.5" fill="#F5B016"/><path d="M16 13H23.5C25.43 13 27 14.57 27 16.5V25.5C27 27.43 25.43 29 23.5 29H16V13Z" fill="#D6920B"/><circle cx="16" cy="19.5" r="2.2" fill="#33373B"/><path d="M14.8 20.5H17.2L17.9 25.2H14.1L14.8 20.5Z" fill="#33373B"/></svg><span>LockerDrive</span></div>
       <div id="scan-ring-container">
         <svg id="scan-ring" viewBox="0 0 120 120" aria-hidden="true">
           <circle cx="60" cy="60" r="54" fill="none" stroke="var(--ink-line)" stroke-width="2.5"/>
@@ -888,8 +870,8 @@
       </div>
       <div id="status-text-locked" aria-live="polite">Looking for your face...</div>
       <div id="status-detail" aria-live="polite"></div>
-      <div id="standby-wake-pill" class="standby-keycap-pill hidden" onclick="wakeFromStandbyAndScan()" title="Press Spacebar or click to scan Face ID">
-        <span class="keycap-box">␣ Space</span><span>Press Spacebar to Scan Face ID</span>
+      <div id="standby-wake-pill" class="standby-keycap-pill hidden" onclick="wakeFromStandbyAndScan()" title="Press Space or click to scan">
+        <span class="keycap-box">Space</span><span>Scan Face ID</span>
       </div>
       <div id="lockout-banner" class="hidden" aria-live="polite"></div>
       <div id="scan-hud-pills" class="biometric-telemetry-bars hidden" aria-hidden="true">
@@ -898,7 +880,7 @@
           <div class="bio-meter-track"><div id="bio-fill-match" class="bio-meter-fill"></div></div>
         </div>
         <div class="bio-meter">
-          <div class="bio-meter-top"><span id="hud-pill-live">12-Layer Live 0%</span><span style="color:var(--success);">rPPG · 3D Depth</span></div>
+          <div class="bio-meter-top"><span id="hud-pill-live">Live 0%</span></div>
           <div class="bio-meter-track"><div id="bio-fill-live" class="bio-meter-fill"></div></div>
         </div>
       </div>
@@ -928,7 +910,7 @@
   <!-- 6. Apple Face ID 64-Tick Live TrueDepth Studio -->
   <div id="view-enroll" class="view hidden" inert aria-hidden="true">
     <div class="glass-card card-enroll">
-      <div class="wordmark-badge">Apple Face ID Setup</div>
+      <div class="wordmark-badge">Face ID Setup</div>
       <div class="enroll-dial-wrap">
         <div id="enroll-dial-3d" class="enroll-dial-3d">
           <svg class="enroll-svg" viewBox="0 0 200 200">
@@ -988,12 +970,12 @@
             <div class="brand-tile" style="background:transparent;box-shadow:none;"><svg class="padlock-svg" viewBox="0 0 32 32" fill="none"><g class="padlock-shackle"><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4V4C12.41 4 9.5 6.91 9.5 10.5V14Z" fill="#B8BDC2"/><path d="M9.5 14V10.5C9.5 6.91 12.41 4 16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#B3B7BD" stroke-width="3.2" stroke-linecap="round"/><path d="M16 4C19.59 4 22.5 6.91 22.5 10.5V14" stroke="#8C9198" stroke-width="3.2" stroke-linecap="round"/></g><rect x="5" y="13" width="22" height="16" rx="3.5" fill="#F5B016"/><path d="M16 13H23.5C25.43 13 27 14.57 27 16.5V25.5C27 27.43 25.43 29 23.5 29H16V13Z" fill="#D6920B"/><circle cx="16" cy="19.5" r="2.2" fill="#33373B"/><path d="M14.8 20.5H17.2L17.9 25.2H14.1L14.8 20.5Z" fill="#33373B"/></svg></div>
             <div>
               <div class="brand-name">LockerDrive</div>
-              <div class="brand-sub" id="session-uptime-badge">Idle lock 5:00</div>
+              <div class="brand-sub" id="session-uptime-badge">Idle 5:00</div>
             </div>
           </div>
           <div class="status-pill-right" id="daemon-status-chip">
             <canvas id="ambient-sidebar-orb" width="18" height="18" style="width:18px;height:18px;"></canvas>
-            <span>Vault Active</span>
+            <span>Active</span>
           </div>
         </div>
         <div class="segmented-nav" role="tablist">
@@ -1006,70 +988,106 @@
       <div class="main-panel">
         <!-- Panel 1: Files & Storage -->
         <div id="panel-files" class="panel active">
-          <div>
-            <h2>Encrypted Volume Ready</h2>
-            <p>BitLocker XTS-AES-256 volume mounted and guarded by session-lock, sleep, and USB removal watchdogs.</p>
-          </div>
           <div class="metric-tiles">
             <div class="metric-tile"><span class="metric-val" id="metric-mount-val">V:\</span><span class="metric-lbl">Drive</span></div>
             <div class="metric-tile"><span class="metric-val" id="metric-templates-val">6 Angles</span><span class="metric-lbl">Face ID</span></div>
-            <div class="metric-tile"><span class="metric-val" id="metric-status-val">Active</span><span class="metric-lbl">UAC Guard</span></div>
+            <div class="metric-tile"><span class="metric-val" id="metric-status-val">Active</span><span class="metric-lbl">Guard</span></div>
           </div>
           <div class="storage-card">
             <div class="storage-row">
-              <span id="vault-storage-label">Volume Capacity</span>
-              <span id="vault-storage-text" class="mono">Mounted · XTS-AES-256</span>
+              <span id="vault-storage-label">Storage</span>
+              <span id="vault-storage-text" class="mono">Mounted</span>
             </div>
             <div class="storage-bar-track">
               <div id="vault-storage-bar" class="storage-bar-fill"></div>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
-              <span style="font-size:11px;color:var(--text-faint);">Dynamic VHDX Container</span>
-              <button class="link-btn" style="padding:2px 6px;font-size:11.5px;" onclick="toggleExpandSheet()">+ Expand Capacity…</button>
+            <div style="display:flex;justify-content:flex-end;align-items:center;margin-top:2px;">
+              <button type="button" class="link-btn" style="padding:2px 6px;font-size:11.5px;" onclick="toggleExpandSheet()">+ Increase Volume</button>
             </div>
             <div id="inline-expand-sheet" class="hidden" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--ink-line);display:flex;flex-direction:column;gap:7px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                <span style="font-size:11.5px;font-weight:600;">New Total Size (GB):</span>
+                <span style="font-size:11.5px;font-weight:600;color:var(--text-dim);">Total GB</span>
                 <div style="display:flex;gap:4px;">
-                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(5)">+5 GB</button>
-                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(10)">+10 GB</button>
-                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(25)">+25 GB</button>
+                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(-5)">-5</button>
+                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(5)">+5</button>
+                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(10)">+10</button>
+                  <button type="button" class="btn btn-glass btn-sm" onclick="bumpExpandGb(25)">+25</button>
                 </div>
               </div>
               <div style="display:flex;gap:6px;">
-                <input type="number" id="expand-gb-input" value="35" min="5" max="2048" style="width:95px;padding:7px;font-size:13px;letter-spacing:0;">
-                <button type="button" class="btn btn-primary" style="flex:1;padding:7px 12px;" onclick="submitExpandStorageInline()">Apply Expansion</button>
+                <input type="number" id="expand-gb-input" value="35" min="2" max="1024" style="width:92px;padding:7px;font-size:13px;letter-spacing:0;">
+                <button type="button" id="expand-apply-btn" class="btn btn-primary" style="flex:1;padding:7px 12px;" onclick="submitExpandStorageInline()">Expand</button>
               </div>
               <div id="expand-sheet-msg" style="font-size:11px;color:var(--accent);min-height:14px;"></div>
             </div>
           </div>
 
-                    <div class="vault-contents-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:11.5px;font-weight:600;color:var(--text);">Vault Contents Inspector</span>
-              <span id="vault-files-count-badge" class="mono" style="font-size:11px;color:var(--accent);font-weight:600;">0 files · 0 folders</span>
+          <div class="vault-contents-card" style="gap:7px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div class="vault-tabs-bar" style="flex:1;">
+                <button type="button" class="vault-tab-btn active" data-vtab="files" onclick="switchVaultSubTab('files')">Files</button>
+                <button type="button" class="vault-tab-btn" data-vtab="notes" onclick="switchVaultSubTab('notes')">Notes</button>
+                <button type="button" class="vault-tab-btn" data-vtab="passgen" onclick="switchVaultSubTab('passgen')">PassGen</button>
+              </div>
+              <span id="vault-files-count-badge" class="mono" style="font-size:10.5px;color:var(--accent);font-weight:600;white-space:nowrap;">0</span>
             </div>
-            <div id="vault-recent-files-list" style="font-size:11px;color:var(--text-dim);">Encrypted volume ready for secure file operations.</div>
+
+            <div id="vtab-files" style="display:flex;flex-direction:column;gap:5px;">
+              <div class="vault-browser-toolbar">
+                <span id="vault-crumb" class="vault-crumb" title="Return to root" onclick="browseVaultDir('')">V:\</span>
+                <input type="text" id="vault-search-input" placeholder="Search files..." oninput="renderVaultBrowser()">
+                <button type="button" class="vact-btn" title="New folder" onclick="promptNewVaultFolder()">+ Dir</button>
+                <button type="button" class="vact-btn" title="Refresh" onclick="renderVaultBrowser()">↻</button>
+              </div>
+              <div id="new-folder-bar" class="hidden" style="display:flex;gap:4px;">
+                <input type="text" id="new-folder-name" placeholder="Folder name" style="flex:1;padding:5px 8px;font-size:11.5px;letter-spacing:0;" onkeydown="if(event.key==='Enter') submitNewVaultFolder()">
+                <button type="button" class="vact-btn" onclick="submitNewVaultFolder()">Create</button>
+              </div>
+              <div id="vault-browser-list" class="vault-browser-list">
+                <div style="font-size:11px;color:var(--text-faint);">Ready</div>
+              </div>
+            </div>
+
+            <div id="vtab-notes" class="hidden" style="display:flex;flex-direction:column;gap:5px;">
+              <textarea id="vault-notes-textarea" class="vault-notes-area" placeholder="Private notes (double-encrypted AES-256-GCM inside vault)..."></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span id="vault-notes-status" style="font-size:10.5px;color:var(--text-faint);">AES-256-GCM + BitLocker</span>
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveVaultNotesNow()">Save Note</button>
+              </div>
+            </div>
+
+            <div id="vtab-passgen" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+              <div class="passgen-output"><span id="passgen-val">Click Generate</span></div>
+              <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-dim);">
+                <span>Len: <b id="passgen-len-lbl">20</b></span>
+                <input type="range" id="passgen-len" min="12" max="48" value="20" style="flex:1;" oninput="document.getElementById('passgen-len-lbl').textContent=this.value">
+                <label style="display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" id="passgen-sym" checked> Sym</label>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-glass btn-sm" style="flex:1;" onclick="genPasswordNow()">Generate</button>
+                <button type="button" class="btn btn-primary btn-sm" style="flex:1;" onclick="copyPasswordAutoWipe()">Copy (30s Wipe)</button>
+              </div>
+            </div>
           </div>
           <div class="quick-actions-grid">
-            <button type="button" class="quick-action-tile" onclick="shredAndImportFile()" title="Move a file into V:\ and shred the unencrypted original">
-              <span>🔥</span><span>Shred & Import File</span>
+            <button type="button" class="quick-action-tile" onclick="shredAndImportFile()">
+              <span>🔥</span><span>Import & Shred</span>
             </button>
-            <button type="button" class="quick-action-tile" onclick="triggerDecoyCamouflage()" title="Instant Boss-Key: Lock V:\ and switch to Kushal Studios Arcade">
-              <span>🎮</span><span>Camouflage Hub</span>
+            <button type="button" class="quick-action-tile" onclick="triggerDecoyCamouflage()">
+              <span>🎮</span><span>Decoy Arcade</span>
             </button>
-            <button type="button" class="quick-action-tile" onclick="scrubClipboardNow()" title="Wipe sensitive data from Windows clipboard">
-              <span>🧹</span><span>Scrub Clipboard</span>
+            <button type="button" class="quick-action-tile" onclick="scrubClipboardNow()">
+              <span>🧹</span><span>Clear Clipboard</span>
             </button>
             <button type="button" class="quick-action-tile" onclick="runHealthCheckNow()">
-              <span>🛡️</span><span>Integrity Check</span>
+              <span>🛡️</span><span>Health Check</span>
             </button>
           </div>
           <div class="cta-stack">
-            <button class="btn btn-primary btn-block" onclick="openExplorer()">Open Encrypted Vault in Explorer (V:\)</button>
+            <button id="open-explorer-btn" class="btn btn-primary btn-block" onclick="openExplorer()">Open Vault (V:\)</button>
             <div class="btn-row-split">
-              <button class="btn btn-glass" onclick="lockVault(false)">Lock to Standby</button>
-              <button class="btn btn-danger" onclick="lockVault(true)">Lock & Exit App</button>
+              <button class="btn btn-glass" onclick="lockVault(false)">Lock</button>
+              <button class="btn btn-danger" onclick="lockVault(true)">Lock & Exit</button>
             </div>
           </div>
           <div id="lock-message" aria-live="polite"></div>
@@ -1077,33 +1095,31 @@
 
         <!-- Panel 2: Full-Width Apple Settings -->
         <div id="panel-settings" class="panel">
-          <div class="section-label">Drive, Mount & Auto-Lock</div>
+          <div class="section-label">Drive</div>
           <div class="apple-group">
             <div class="apple-row">
               <div class="apple-row-info">
                 <span class="apple-row-title">Host Drive</span>
-                <span class="apple-row-sub">Physical drive storing lockerdrive.vhdx</span>
               </div>
               <select id="settings-drive-select" style="width:165px;"></select>
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Inactivity Auto-Lock Timer</span>
-                <span class="apple-row-sub">Decrypted drive letter & inactivity timer</span>
+                <span class="apple-row-title">Auto-Lock</span>
               </div>
               <div style="display:flex;gap:6px;">
                 <select id="settings-mount-select" class="hidden">
                   <option value="V">V:\</option><option value="Z">Z:\</option><option value="X">X:\</option><option value="W">W:\</option>
                 </select>
-                <select id="settings-idle-select" style="width:82px;" onchange="saveDriveAndIdleConfig()">
+                <select id="settings-idle-select" style="width:86px;" onchange="saveDriveAndIdleConfig()">
                   <option value="1">1 min</option><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option>
                 </select>
               </div>
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Stealth Drive Cloaking</span>
-                <span class="apple-row-sub" id="stealth-cloak-sub">Hides E:\LockerDrive & .vhdx in Explorer (attrib +h +s)</span>
+                <span class="apple-row-title">Hide Vault Folder</span>
+                <span class="apple-row-sub" id="stealth-cloak-sub">Hidden</span>
               </div>
               <button type="button" id="stealth-cloak-switch" class="ios-switch on" role="switch" aria-checked="true" onclick="toggleStealthCloakSwitch()">
                 <div class="ios-switch-thumb"></div>
@@ -1111,42 +1127,36 @@
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Zero-Prompt UAC Session</span>
-                <span class="apple-row-sub">Keeps elevated BitLocker helper warm</span>
+                <span class="apple-row-title">Admin Session</span>
               </div>
               <div style="display:flex;gap:6px;">
                 <button class="btn btn-glass btn-sm" id="uac-daemon-btn" onclick="activateUacDaemon()">UAC Active</button>
                 <button class="btn btn-primary btn-sm" onclick="saveDriveAndIdleConfig()">Save</button>
               </div>
             </div>
-                    </div>
-          <div class="apple-group" style="margin-top:-4px;">
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">New Vault / Switch Drive Wizard</span>
-                <span class="apple-row-sub">Create a new BitLocker vault or register another USB drive</span>
+                <span class="apple-row-title">New / Switch Vault</span>
               </div>
-              <button type="button" class="btn btn-glass btn-sm" onclick="openNewVaultSetupWizard()">Setup New Vault &rarr;…</button>
+              <button type="button" class="btn btn-glass btn-sm" onclick="openNewVaultSetupWizard()">Setup</button>
             </div>
           </div>
           <div id="drive-config-message" aria-live="polite"></div>
 
-          <div class="section-label">Biometrics & Authentication</div>
+          <div class="section-label">Access</div>
           <div class="apple-group">
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">3D Face ID Biometrics</span>
-                <span class="apple-row-sub">360° multi-frame burst capture + 12-layer rPPG/3D-Depth</span>
+                <span class="apple-row-title">Face ID</span>
               </div>
-              <button class="btn btn-glass btn-sm" onclick="reEnrollFace('unlocked')">Re-Enroll Face ID</button>
+              <button class="btn btn-glass btn-sm" onclick="reEnrollFace('unlocked')">Re-Enroll</button>
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Emergency Recovery Key</span>
-                <span class="apple-row-sub">96-bit offline backup key</span>
+                <span class="apple-row-title">Recovery Key</span>
               </div>
               <div style="display:flex;gap:5px;">
-                <button class="btn btn-glass btn-sm" onclick="generateRecoveryCode(false)">View / Ensure</button>
+                <button class="btn btn-glass btn-sm" onclick="generateRecoveryCode(false)">View</button>
                 <button class="btn btn-glass btn-sm" onclick="generateRecoveryCode(true)">Rotate</button>
               </div>
             </div>
@@ -1154,48 +1164,51 @@
           <div id="settings-message" aria-live="polite"></div>
           <div id="generate-recovery-message" aria-live="polite"></div>
 
-          <div class="section-label">Change Vault PIN</div>
+          <div class="section-label">Change PIN</div>
           <div class="apple-group" style="padding:10px 12px;gap:7px;">
             <div class="input-wrap">
               <input type="password" id="change-pin-new" placeholder="New PIN (4–12 digits)" inputmode="numeric" maxlength="12" oninput="conditionPinInput(this, 'change-pin-len')" onkeydown="if(event.key==='Enter') document.getElementById('change-pin-confirm').focus()">
               <span id="change-pin-len" class="pin-len-pill">0/4+</span>
             </div>
             <div class="input-wrap">
-              <input type="password" id="change-pin-confirm" placeholder="Confirm New PIN" inputmode="numeric" maxlength="12" oninput="conditionPinInput(this, 'change-confirm-len')" onkeydown="if(event.key==='Enter') submitChangePin()">
+              <input type="password" id="change-pin-confirm" placeholder="Confirm PIN" inputmode="numeric" maxlength="12" oninput="conditionPinInput(this, 'change-confirm-len')" onkeydown="if(event.key==='Enter') submitChangePin()">
               <span id="change-confirm-len" class="pin-len-pill">0/4+</span>
             </div>
             <button class="btn btn-glass btn-block btn-sm" onclick="submitChangePin()">Update PIN</button>
           </div>
           <div id="change-pin-message" aria-live="polite"></div>
 
-          <div class="section-label">Tamper-Evident Audit Log</div>
-          <button class="btn btn-glass btn-block btn-sm" onclick="loadAccessLog()">Load Recent Access History</button>
+          <div class="section-label">History</div>
+          <div style="display:flex;gap:6px;margin-bottom:4px;">
+            <input type="text" id="access-log-filter" placeholder="Filter events..." style="flex:1;padding:5px 8px;font-size:11.5px;letter-spacing:0;" oninput="filterAccessLogView()">
+            <button class="btn btn-glass btn-sm" onclick="loadAccessLog()">Load</button>
+            <button class="btn btn-glass btn-sm" onclick="exportAccessLogCsvNow()">CSV</button>
+          </div>
           <div id="access-log-display" aria-live="polite"></div>
         </div>
 
-                <!-- Panel 3: Smart Security Command Center -->
+        <!-- Panel 3: Security -->
         <div id="panel-about" class="panel">
           <div class="posture-hero">
             <div style="display:flex;flex-direction:column;gap:2px;">
-              <span style="font-size:13.5px;font-weight:700;color:var(--text);" id="sec-posture-title">Security Posture: Optimal</span>
-              <span style="font-size:11px;color:var(--text-dim);" id="sec-posture-sub">All 6 cryptographic & hardware guards active</span>
+              <span style="font-size:13.5px;font-weight:700;color:var(--text);" id="sec-posture-title">Protected</span>
+              <span style="font-size:11px;color:var(--text-faint);" id="sec-posture-sub"></span>
             </div>
-            <div class="posture-score-ring" id="sec-posture-score">100%</div>
+            <div class="posture-score-ring" id="sec-posture-score">—</div>
           </div>
 
           <div class="security-badge-grid">
-            <div class="sec-guard-pill"><span>BitLocker XTS-256</span><span class="sec-dot-ok"></span></div>
-            <div class="sec-guard-pill"><span>DPAPI + HMAC Seal</span><span class="sec-dot-ok" id="sec-dot-dpapi"></span></div>
-            <div class="sec-guard-pill"><span id="sec-face-lbl">Face ID (6 Angles)</span><span class="sec-dot-ok" id="sec-dot-face"></span></div>
-            <div class="sec-guard-pill"><span id="sec-chain-lbl">Audit Chain Intact</span><span class="sec-dot-ok" id="sec-dot-chain"></span></div>
+            <div class="sec-guard-pill"><span>Encryption</span><span class="sec-dot-ok"></span></div>
+            <div class="sec-guard-pill"><span>Key Seal</span><span class="sec-dot-ok" id="sec-dot-dpapi"></span></div>
+            <div class="sec-guard-pill"><span id="sec-face-lbl">Face ID</span><span class="sec-dot-ok" id="sec-dot-face"></span></div>
+            <div class="sec-guard-pill"><span id="sec-chain-lbl">Audit Log</span><span class="sec-dot-ok" id="sec-dot-chain"></span></div>
           </div>
 
-          <div class="section-label">Active Defense & Privacy Shields</div>
+          <div class="section-label">Protection</div>
           <div class="apple-group">
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Anti-Screenshot & Stream Shield</span>
-                <span class="apple-row-sub">Hides LockerDrive window from OBS, Discord & screenshots</span>
+                <span class="apple-row-title">Screen Shield</span>
               </div>
               <button type="button" id="capture-shield-switch" class="ios-switch" role="switch" aria-checked="false" onclick="toggleCaptureShieldSwitch()">
                 <div class="ios-switch-thumb"></div>
@@ -1203,47 +1216,50 @@
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">USB Unplug & Sleep Kill-Switch</span>
-                <span class="apple-row-sub">Locks V:\ within 1s if host drive is pulled or PC sleeps</span>
+                <span class="apple-row-title">Host Vault ACL & Hide</span>
+                <span class="apple-row-sub" id="sec-host-prot-sub">Checking...</span>
+              </div>
+              <button type="button" class="btn btn-glass btn-sm" onclick="hardenHostNow()">Harden</button>
+            </div>
+            <div class="apple-row">
+              <div class="apple-row-info">
+                <span class="apple-row-title">USB & Idle Lock</span>
               </div>
               <span class="mono" style="font-size:10.5px;color:var(--success);font-weight:700;">ARMED</span>
             </div>
             <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Boss-Key Decoy Camouflage</span>
-                <span class="apple-row-sub">Instantly seals V:\ and launches Kushal Studios Arcade</span>
+                <span class="apple-row-title">Decoy Arcade</span>
               </div>
-              <button type="button" class="btn btn-glass btn-sm" onclick="triggerDecoyCamouflage()">Launch Decoy</button>
+              <button type="button" class="btn btn-glass btn-sm" onclick="triggerDecoyCamouflage()">Launch</button>
             </div>
-          </div>
-
-                    <div class="section-label">Coercion & Intruder Defense</div>
-          <div class="apple-group" style="padding:9px 12px;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <div class="apple-row">
               <div class="apple-row-info">
-                <span class="apple-row-title">Duress / Panic PIN</span>
-                <span class="apple-row-sub">Typing this PIN at lock screen seals V:\ & opens Decoy Hub</span>
+                <span class="apple-row-title">Panic PIN</span>
+                <span class="apple-row-sub" id="sec-duress-sub">Off</span>
               </div>
-              <input type="password" id="duress-pin-input" placeholder="Panic PIN" inputmode="numeric" maxlength="12" style="width:105px;padding:6px 8px;font-size:12px;">
-              <button type="button" class="btn btn-glass btn-sm" onclick="saveDuressPin()">Set</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="password" id="duress-pin-input" placeholder="PIN" inputmode="numeric" maxlength="12" style="width:92px;padding:6px 8px;font-size:12px;">
+                <button type="button" class="btn btn-glass btn-sm" onclick="saveDuressPin()">Set</button>
+              </div>
             </div>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="section-label">📸 Intruder Mugshot Trap (DPAPI Encrypted)</span>
+            <span class="section-label">Captures</span>
             <button type="button" class="link-btn" style="font-size:10.5px;padding:1px 6px;" onclick="clearIntruderGallery()">Clear</button>
           </div>
-          <div id="intruder-gallery-box" style="font-size:11px;color:var(--text-dim);">No unauthorized intrusion attempts recorded.</div>
-          <div class="section-label">Intrusion & Access Telemetry</div>
+          <div id="intruder-gallery-box" style="font-size:11px;color:var(--text-faint);">None recorded</div>
           <div class="metric-tiles">
             <div class="metric-tile"><span class="metric-val" id="sec-stat-unlocks">0</span><span class="metric-lbl">Unlocks</span></div>
             <div class="metric-tile"><span class="metric-val" id="sec-stat-blocked">0</span><span class="metric-lbl">Blocked</span></div>
-            <div class="metric-tile"><span class="metric-val" id="sec-stat-idle">5m</span><span class="metric-lbl">Idle Lock</span></div>
+            <div class="metric-tile"><span class="metric-val" id="sec-stat-idle">5m</span><span class="metric-lbl">Idle</span></div>
           </div>
 
-          <div class="btn-row-split">
-            <button type="button" class="btn btn-glass btn-sm" onclick="refreshSecurityPosture(true)">Run Deep Cryptographic Audit</button>
-            <button type="button" class="btn btn-glass btn-sm" onclick="toggleArchInfoModal(true)">Architecture Specs ⓘ</button>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn btn-glass btn-sm" style="flex:1;" onclick="refreshSecurityPosture(true)">Run Audit</button>
+            <button type="button" class="btn btn-glass btn-sm" style="flex:1;" onclick="trimRamEcoNow()">Trim RAM</button>
+            <button type="button" class="btn btn-glass btn-sm" style="flex:1;" onclick="scheduleClipClear()">Clip 30s</button>
           </div>
           <div id="sec-command-msg" style="font-size:11px;color:var(--accent);min-height:14px;text-align:center;font-weight:600;"></div>
         </div>
@@ -1267,7 +1283,12 @@ let idleCountdownInterval = null;
 let lockoutCountdownInterval = null;
 let lastActivityAt = Date.now();
 let autoLockMs = 5 * 60 * 1000;
-let currentVaultTotalGb = 25;
+let currentVaultTotalGb = 0;
+let currentHostFreeGb = 0;
+let currentVaultSubPath = '';
+let cachedAccessLogLines = [];
+let cachedAccessIntegrity = '';
+let armedShredRel = '';
 let stealthCloakEnabled = true;
 
 /* ---------- Theme Persistence ---------- */
@@ -1641,9 +1662,7 @@ function syncStealthSwitchUI(enabled) {
     sw.setAttribute('aria-checked', String(stealthCloakEnabled));
   }
   if (sub) {
-    sub.textContent = stealthCloakEnabled
-      ? 'Status: Cloaked (Hidden + System attributes active on drive)'
-      : 'Status: Visible in File Explorer (Cloak disabled)';
+    sub.textContent = stealthCloakEnabled ? 'Hidden' : 'Visible';
   }
 }
 
@@ -1658,9 +1677,7 @@ async function toggleStealthCloak(hide) {
   const res = await callApi('toggle_stealth_cloak', !!hide);
   if (res && res.ok) {
     syncStealthSwitchUI(!!hide);
-    if (msg) msg.textContent = hide
-      ? 'Stealth Cloak ON — Vault folder & VHDX are hidden from Explorer.'
-      : 'Stealth Cloak OFF — Vault folder is now visible in Explorer.';
+    if (msg) msg.textContent = hide ? 'Vault folder hidden.' : 'Vault folder visible.';
   } else {
     if (msg) msg.textContent = 'Could not update cloak attributes.';
   }
@@ -1672,41 +1689,57 @@ function toggleExpandSheet() {
   const show = sheet.classList.contains('hidden');
   sheet.classList.toggle('hidden', !show);
   if (show) {
-    const inp = document.getElementById('expand-gb-input');
-    if (inp) inp.value = String(Math.max(10, Math.round(currentVaultTotalGb) + 10));
+    const apply = async () => {
+      if (currentVaultTotalGb <= 0) await refreshVaultTelemetry();
+      const baseGb = Math.max(1, Math.round(currentVaultTotalGb || 0));
+      const inp = document.getElementById('expand-gb-input');
+      const minNext = Math.min(1024, Math.max(10, baseGb + 5));
+      if (inp) inp.value = String(minNext);
+      const msg = document.getElementById('expand-sheet-msg');
+      const freeInfo = currentHostFreeGb > 0 ? ` · Host free: ${currentHostFreeGb} GB` : '';
+      if (msg) msg.textContent = currentVaultTotalGb > 0 ? `Current: ${baseGb} GB${freeInfo}` : 'Check mounted vault size.';
+    };
+    apply();
   }
 }
 
 function bumpExpandGb(delta) {
   const inp = document.getElementById('expand-gb-input');
   if (!inp) return;
-  const base = Math.max(Math.round(currentVaultTotalGb), parseInt(inp.value, 10) || 25);
-  inp.value = String(base + delta);
+  const minAllowed = Math.max(2, Math.round(currentVaultTotalGb) + 1);
+  const cur = parseInt(inp.value, 10) || Math.round(currentVaultTotalGb) || 25;
+  inp.value = String(Math.min(1024, Math.max(minAllowed, cur + delta)));
 }
 
 async function submitExpandStorageInline() {
   const inp = document.getElementById('expand-gb-input');
   const msg = document.getElementById('expand-sheet-msg');
+  const btn = document.getElementById('expand-apply-btn');
   const gb = inp ? parseInt(inp.value, 10) : 0;
-  if (!gb || gb <= currentVaultTotalGb) {
-    if (msg) msg.textContent = `Enter a size larger than current capacity (${currentVaultTotalGb} GB).`;
+  if (!gb || gb <= currentVaultTotalGb || gb > 1024) {
+    if (msg) msg.textContent = `Enter ${Math.floor(currentVaultTotalGb) + 1}–1024 GB.`;
     return;
   }
-  if (msg) msg.textContent = `Expanding VHDX & NTFS volume to ${gb} GB...`;
-  const res = await callApi('expand_vault_volume', gb);
-  if (res && res.ok) {
-    currentVaultTotalGb = gb;
-    if (msg) msg.textContent = `Volume expanded to ${gb} GB!`;
-    setTimeout(() => { refreshVaultTelemetry(); }, 500);
-  } else {
-    if (msg) msg.textContent = friendlyMessage(res ? res.message : '', 'Expansion failed.');
+  if (btn) { btn.disabled = true; btn.textContent = 'Expanding...'; }
+  if (msg) msg.textContent = `Expanding volume to ${gb} GB...`;
+  try {
+    const res = await callApi('expand_vault_volume', gb);
+    if (res && res.ok) {
+      currentVaultTotalGb = gb;
+      if (msg) msg.textContent = `Expanded to ${gb} GB.`;
+      setTimeout(() => { refreshVaultTelemetry(); }, 500);
+    } else {
+      if (msg) msg.textContent = friendlyMessage(res ? res.message : '', 'Expansion failed.');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Expand'; }
   }
 }
 
 async function promptExpandStorage() {
   showPanel('files');
   const sheet = document.getElementById('inline-expand-sheet');
-  if (sheet) sheet.classList.remove('hidden');
+  if (sheet && sheet.classList.contains('hidden')) toggleExpandSheet();
 }
 
 async function populateDriveSelectors() {
@@ -1779,7 +1812,7 @@ async function submitCreateVaultVolume() {
     if (msg) msg.textContent = 'Enter a vault password of at least 6 characters.';
     return;
   }
-  if (msg) msg.textContent = 'Creating BitLocker XTS-AES-256 VHDX volume...';
+  if (msg) msg.textContent = 'Creating vault...';
   const res = await callApi('create_vault_volume', sel.value, sz ? parseInt(sz.value, 10) : 20, mnt ? mnt.value : 'V', pw.value);
   pw.value = '';
   if (res && res.ok) {
@@ -1803,7 +1836,9 @@ async function submitRegisterSecretFromNoDrive() {
     if (msg) msg.textContent = 'Vault password linked! Checking vault status...';
     setTimeout(() => boot(), 350);
   } else {
-    if (msg) msg.textContent = 'Failed to register password.';
+    if (msg) msg.textContent = (res && res.message === 'NOT_AUTHENTICATED')
+      ? 'Unlock the vault first to update an already-linked password.'
+      : 'Failed to register password.';
   }
 }
 
@@ -1847,7 +1882,11 @@ async function refreshVaultTelemetry() {
   }
 
   const mntEl = document.getElementById('metric-mount-val');
-  if (mntEl && tel.mount_letter) mntEl.textContent = tel.mount_letter;
+  if (mntEl && tel.mount_letter) {
+    mntEl.textContent = tel.mount_letter;
+    const exBtn = document.getElementById('open-explorer-btn');
+    if (exBtn) exBtn.textContent = `Open Vault (${tel.mount_letter})`;
+  }
   const tplEl = document.getElementById('metric-templates-val');
   if (tplEl) {
     tplEl.textContent = tel.face_enrolled ? `${tel.template_count || 6} Angles` : 'PIN Only';
@@ -1855,13 +1894,14 @@ async function refreshVaultTelemetry() {
   const stBar = document.getElementById('vault-storage-bar');
   const stTxt = document.getElementById('vault-storage-text');
   refreshVaultContentsCard();
+  if (tel.host_free_gb !== undefined) currentHostFreeGb = Number(tel.host_free_gb || 0);
   if (tel.total_gb > 0) {
     currentVaultTotalGb = tel.total_gb;
     if (stBar) stBar.style.width = `${Math.max(4, Math.min(100, tel.used_pct || 0))}%`;
     if (stTxt) stTxt.textContent = `${tel.used_gb} / ${tel.total_gb} GB (${tel.used_pct}%)`;
   } else {
     if (stBar) stBar.style.width = '18%';
-    if (stTxt) stTxt.textContent = tel.mounted ? 'Mounted · XTS-AES-256' : 'Locked';
+    if (stTxt) stTxt.textContent = tel.mounted ? 'Mounted' : 'Locked';
   }
 }
 
@@ -1942,6 +1982,11 @@ function friendlyMessage(message, fallback) {
     if (message === 'ABORTED') return 'Scan stopped.';
     if (message === 'STATE_CORRUPT') return 'PIN state looks corrupted or tampered -- use your recovery code.';
     if (message === 'DRIVE_NOT_CONNECTED') return 'Vault drive is not connected.';
+    if (message === 'INSUFFICIENT_VAULT_SPACE') return 'Not enough free space inside the vault.';
+    if (message === 'SHA256_VERIFY_FAILED') return 'Copy verification failed; original file was NOT deleted.';
+    if (message === 'PASSWORD_REQUIRED') return 'Enter the file password to unlock this .ksenc file.';
+    if (message === 'FILE_TOO_LARGE_128MB') return 'Double-lock supports files up to 128 MB (already BitLocker encrypted).';
+    if (message.indexOf('FAILED:') === 0) return message.replace(/^FAILED:\s*/, '');
   }
   return fallback !== undefined ? fallback : (message || '');
 }
@@ -2067,11 +2112,28 @@ function showRecoveryCode(code, returnView) {
 async function copyRecoveryCode() {
   const code = document.getElementById('recovery-code-display').textContent;
   if (!code) return;
+  const copyLbl = document.getElementById('copy-recovery-lbl');
+  let ok = false;
   try {
-    await navigator.clipboard.writeText(code);
-    const copyLbl = document.getElementById('copy-recovery-lbl');
-    if (copyLbl) copyLbl.textContent = 'Copied!';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(code);
+      ok = true;
+    }
   } catch (e) {}
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = code;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+  if (copyLbl) {
+    copyLbl.textContent = ok ? 'Copied!' : 'Copy failed';
+    setTimeout(() => { copyLbl.textContent = 'Copy to Clipboard'; }, 2400);
+  }
 }
 
 function acknowledgeRecoveryCode() {
@@ -2131,11 +2193,27 @@ async function submitChangePin() {
 async function loadAccessLog() {
   const result = await callApi('get_access_log');
   const el = document.getElementById('access-log-display');
-  if (result.ok === false) { el.textContent = 'Could not load access history.'; return; }
-  if (!result.entries || result.entries.length === 0) { el.textContent = 'No access history yet.'; return; }
-  const integrityLine = result.chain_intact ? '(integrity check: OK)' : '(integrity check: BROKEN -- an entry may have been altered)';
-  const lines = result.entries.slice().reverse().map(e => `${e.timestamp}  ${e.method}  ${e.outcome}`);
-  el.textContent = integrityLine + '\n\n' + lines.join('\n');
+  if (!result || result.ok === false) { el.textContent = 'Could not load access history.'; return; }
+  if (!result.entries || result.entries.length === 0) { el.textContent = 'No access history yet.'; cachedAccessLogLines = []; return; }
+  cachedAccessIntegrity = result.chain_intact ? '(integrity check: OK)' : '(integrity check: BROKEN -- an entry may have been altered)';
+  cachedAccessLogLines = result.entries.slice().reverse().map(e => `${e.timestamp}  ${e.method}  ${e.outcome}`);
+  filterAccessLogView();
+}
+function filterAccessLogView() {
+  const el = document.getElementById('access-log-display');
+  if (!el || !cachedAccessLogLines.length) return;
+  const q = (document.getElementById('access-log-filter')?.value || '').trim().toLowerCase();
+  const shown = q ? cachedAccessLogLines.filter(l => l.toLowerCase().includes(q)) : cachedAccessLogLines;
+  el.textContent = cachedAccessIntegrity + '\n\n' + (shown.length ? shown.join('\n') : 'No matching events.');
+}
+async function exportAccessLogCsvNow() {
+  const el = document.getElementById('access-log-display');
+  const res = await callApi('export_access_log_csv');
+  if (res && res.ok) {
+    if (el) el.textContent = `Exported ${res.rows} rows to ${activeMountLabel()}${res.filename}\n\n` + (cachedAccessLogLines.slice(0, 8).join('\n'));
+  } else if (el) {
+    el.textContent = friendlyMessage(res ? res.message : '', 'Export failed.');
+  }
 }
 
 let scanPollInterval = null;
@@ -2246,7 +2324,7 @@ async function pollScanProgress(token) {
       const livPct = Math.round(state.liveness * 100);
       if (mPill) mPill.textContent = `Match ${recPct}%`;
       const mFill = document.getElementById('bio-fill-match'); if (mFill) mFill.style.width = `${Math.min(100, recPct)}%`;
-      if (lPill) lPill.textContent = `Liveness ${livPct}%`;
+      if (lPill) lPill.textContent = `Live ${livPct}%`;
       const lFill = document.getElementById('bio-fill-live'); if (lFill) lFill.style.width = `${Math.min(100, livPct)}%`;
       if (qPill) qPill.textContent = state.quality < 0.4 ? 'Low Light' : 'Light OK';
     }
@@ -2404,11 +2482,13 @@ async function saveDuressPin() {
   const res = await callApi('set_duress_pin', val);
   if (res && res.ok) {
     if (inp) inp.value = '';
-    if (msg) msg.textContent = res.enabled
-      ? '🚨 Duress Panic PIN armed (DPAPI encrypted).'
-      : 'Duress Panic PIN cleared.';
+    const dSub = document.getElementById('sec-duress-sub');
+    if (dSub) dSub.textContent = res.enabled ? 'Armed' : 'Off';
+    if (msg) msg.textContent = res.enabled ? 'Panic PIN armed.' : 'Panic PIN cleared.';
   } else {
-    if (msg) msg.textContent = 'Panic PIN must be 4–12 digits (or empty to clear).';
+    if (msg) msg.textContent = (res && res.message === 'NOT_AUTHENTICATED')
+      ? 'Unlock the vault first to change the Duress Panic PIN.'
+      : 'Panic PIN must be 4–12 digits (or empty to clear).';
   }
 }
 
@@ -2450,44 +2530,44 @@ function openNewVaultSetupWizard() {
   const box = document.getElementById('no-drive-provision-box');
   if (box) box.classList.remove('hidden');
   const desc = document.getElementById('no-drive-desc');
-  if (desc) desc.textContent = 'Select any drive below to create a brand-new BitLocker XTS-AES-256 Vault or link an existing VHDX container.';
-}
-
-function toggleArchInfoModal(show) {
-  const m = document.getElementById('arch-info-modal');
-  if (m) m.classList.toggle('open', !!show);
+  if (desc) desc.textContent = 'Pick a drive to create or link a vault.';
 }
 
 async function toggleCaptureShieldSwitch() {
   const sw = document.getElementById('capture-shield-switch');
   const nextState = !(sw && sw.classList.contains('on'));
   const res = await callApi('toggle_capture_shield', nextState);
+  const msg = document.getElementById('sec-command-msg');
   if (res && res.ok && sw) {
     sw.classList.toggle('on', !!res.enabled);
     sw.setAttribute('aria-checked', String(!!res.enabled));
-    const msg = document.getElementById('sec-command-msg');
-    if (msg) msg.textContent = res.enabled
-      ? 'Anti-Screenshot & Stream Shield ARMED (window invisible to capture).'
-      : 'Anti-Screenshot Shield disabled (screenshots allowed).';
+    if (msg) msg.textContent = res.enabled ? 'Screen shield on.' : 'Screen shield off.';
+  } else if (msg) {
+    msg.textContent = 'Capture Shield unavailable on this window right now.';
   }
 }
 
 async function triggerDecoyCamouflage() {
-  const msg = document.getElementById('sec-command-msg') || document.getElementById('lock-message');
-  if (msg) msg.textContent = 'Sealing V:\\ & launching Kushal Studios Decoy Hub...';
-  await callApi('launch_decoy_camouflage');
+  const aboutActive = document.getElementById('panel-about')?.classList.contains('active');
+  const msg = document.getElementById(aboutActive ? 'sec-command-msg' : 'lock-message');
+  if (msg) msg.textContent = 'Locking vault & switching to Kushal Studios...';
+  const res = await callApi('launch_decoy_camouflage');
+  if (res && res.ok === false && msg) msg.textContent = friendlyMessage(res.message, 'Could not launch decoy.');
 }
 
 async function refreshSecurityPosture(showAuditToast) {
   loadIntruderGallery();
   const res = await callApi('get_security_posture');
   if (!res || !res.ok) return;
+  const score = Number(res.score || 0);
   const sc = document.getElementById('sec-posture-score');
-  if (sc) sc.textContent = `${res.score}%`;
+  if (sc) sc.textContent = `${score}%`;
+  const titleEl = document.getElementById('sec-posture-title');
+  if (titleEl) titleEl.textContent = score >= 85 ? 'Protected' : (score >= 50 ? 'Partial' : 'Needs Attention');
   const faceLbl = document.getElementById('sec-face-lbl');
-  if (faceLbl) faceLbl.textContent = res.face_angles ? `Face ID (${res.face_angles} Angles)` : 'PIN Guard Only';
+  if (faceLbl) faceLbl.textContent = res.face_angles ? `Face ID (${res.face_angles})` : 'PIN Only';
   const chainLbl = document.getElementById('sec-chain-lbl');
-  if (chainLbl) chainLbl.textContent = res.chain_intact ? 'Audit Chain Intact' : 'Chain Alert';
+  if (chainLbl) chainLbl.textContent = res.chain_intact ? 'Audit OK' : 'Audit Alert';
   const uEl = document.getElementById('sec-stat-unlocks');
   if (uEl) uEl.textContent = String(res.ok_unlocks || 0);
   const bEl = document.getElementById('sec-stat-blocked');
@@ -2495,13 +2575,27 @@ async function refreshSecurityPosture(showAuditToast) {
   const iEl = document.getElementById('sec-stat-idle');
   if (iEl) iEl.textContent = `${res.auto_lock_minutes || 5}m`;
   const sw = document.getElementById('capture-shield-switch');
-  if (sw) sw.classList.toggle('on', !!res.capture_shield);
+  if (sw) {
+    sw.classList.toggle('on', !!res.capture_shield);
+    sw.setAttribute('aria-checked', String(!!res.capture_shield));
+  }
+  const dSub = document.getElementById('sec-duress-sub');
+  if (dSub) dSub.textContent = res.duress_pin_enabled ? 'Armed' : 'Off';
+  const hSub = document.getElementById('sec-host-prot-sub');
+  if (hSub && res.host_protection) {
+    const hp = res.host_protection;
+    hSub.textContent = hp.exists
+      ? `${hp.hidden && hp.system ? 'Hidden' : 'Exposed'} · ${hp.acl_hardened ? 'ACL Locked' : 'ACL Open'} (${hp.score}%)`
+      : 'No host folder';
+  }
   if (showAuditToast) {
     const msg = document.getElementById('sec-command-msg');
     if (msg) {
-      msg.textContent = res.chain_intact && res.models_intact
-        ? '✓ Deep Audit Passed: DPAPI, Argon2id, ONNX SHA-256 & HMAC Chain Verified!'
-        : '⚠️ Audit found an anomaly — check Settings > Audit Log.';
+      const fails = Array.isArray(res.failed_checks) ? res.failed_checks : [];
+      const ramTxt = (res.working_set_mb && res.working_set_mb > 0) ? ` · ${res.working_set_mb} MB` : '';
+      msg.textContent = fails.length === 0
+        ? `All checks passed${ramTxt}.`
+        : `Needs fix: ${fails.join(', ')}`;
     }
   }
 }
@@ -2605,15 +2699,15 @@ async function lockVault(exitAppAfter) {
   const s2 = document.getElementById('tstep-2');
   const s3 = document.getElementById('tstep-3');
   const titleEl = document.getElementById('transition-title');
-  if (s1) { s1.className = 't-step active'; s1.innerHTML = '<span>●</span><span>Locking BitLocker XTS-AES-256 volume...</span>'; }
-  if (s2) { s2.className = 't-step'; s2.innerHTML = '<span>○</span><span>Cloaking VHDX container (+h +s)...</span>'; }
-  if (s3) { s3.className = 't-step'; s3.innerHTML = '<span>○</span><span>Dismounting virtual drive V:\...</span>'; }
-  if (titleEl) titleEl.textContent = 'Sealing Vault...';
+  if (s1) { s1.className = 't-step active'; s1.innerHTML = '<span>●</span><span>Locking volume...</span>'; }
+  if (s2) { s2.className = 't-step'; s2.innerHTML = '<span>○</span><span>Hiding container...</span>'; }
+  if (s3) { s3.className = 't-step'; s3.innerHTML = `<span>○</span><span>Dismounting ${activeMountLabel()}...</span>`; }
+  if (titleEl) titleEl.textContent = 'Locking Vault...';
   if (overlay) overlay.classList.add('active');
 
   setTimeout(() => {
-    if (s1) { s1.className = 't-step done'; s1.innerHTML = '<span>✓</span><span>BitLocker XTS-AES-256 keys purged</span>'; }
-    if (s2) { s2.className = 't-step active'; s2.innerHTML = '<span>●</span><span>Cloaking VHDX container (+h +s)...</span>'; }
+    if (s1) { s1.className = 't-step done'; s1.innerHTML = '<span>✓</span><span>Volume locked</span>'; }
+    if (s2) { s2.className = 't-step active'; s2.innerHTML = '<span>●</span><span>Hiding container...</span>'; }
   }, 220);
 
   await callApi('scrub_clipboard');
@@ -2621,8 +2715,8 @@ async function lockVault(exitAppAfter) {
   const msgEl = document.getElementById('lock-message');
 
   if (result && result.ok) {
-    if (s2) { s2.className = 't-step done'; s2.innerHTML = '<span>✓</span><span>VHDX container cloaked (+h +s)</span>'; }
-    if (s3) { s3.className = 't-step done'; s3.innerHTML = '<span>✓</span><span>Virtual drive V:\ dismounted</span>'; }
+    if (s2) { s2.className = 't-step done'; s2.innerHTML = '<span>✓</span><span>Container hidden</span>'; }
+    if (s3) { s3.className = 't-step done'; s3.innerHTML = `<span>✓</span><span>${activeMountLabel()} dismounted</span>`; }
     if (titleEl) titleEl.textContent = 'Vault Sealed';
     if (msgEl) msgEl.textContent = '';
     document.getElementById('pin-input').value = '';
@@ -2910,12 +3004,22 @@ async function generateRecoveryCode(forceRotate) {
 }
 
 
+async function scheduleClipClear() {
+  const msg = document.getElementById('sec-command-msg');
+  const res = await callApi('schedule_clipboard_wipe', 30);
+  if (msg) msg.textContent = (res && res.ok) ? `Clipboard auto-wipe armed (${res.seconds}s).` : 'Could not arm timer.';
+}
+
 async function shredAndImportFile() {
   const msg = document.getElementById('lock-message');
-  if (msg) msg.textContent = 'Select a file to import into V:\\ and shred original...';
+  const mnt = activeMountLabel();
+  if (msg) { msg.style.color = ''; msg.textContent = `Select file(s) to import into ${mnt} and shred originals...`; }
   const res = await callApi('import_and_shred_file');
   if (res && res.ok) {
-    if (msg) msg.textContent = `Imported '${res.filename}' to V:\\ & shredded original!`;
+    const cnt = res.count || 1;
+    const label = cnt > 1 ? `${cnt} files` : `'${res.filename}'`;
+    const warn = res.failed ? ` (${res.failed} skipped)` : '';
+    if (msg) msg.textContent = `SHA-256 verified ${label} in ${mnt} & shredded original${cnt > 1 ? 's' : ''}${warn}.`;
     refreshVaultTelemetry();
   } else if (res && res.message === 'CANCELED') {
     if (msg) msg.textContent = '';
@@ -2926,9 +3030,16 @@ async function shredAndImportFile() {
 
 async function scrubClipboardNow() {
   const msg = document.getElementById('lock-message');
+  if (msg) msg.style.color = '';
   const res = await callApi('scrub_forensic_traces');
-  if (msg) msg.textContent = (res && res.ok) ? `Clipboard & Windows Recent traces scrubbed (${res.removed_lnks || 0} .lnk purged).` : 'Could not scrub traces.';
-  setTimeout(() => { if (msg && msg.textContent.indexOf('clipboard') !== -1) msg.textContent = ''; }, 2500);
+  if (res && res.ok) {
+    const clipTxt = res.clipboard_cleared === false ? 'Clipboard busy' : 'Clipboard wiped';
+    const extra = `${res.removed_lnks || 0} .lnk · ${res.removed_jumplists || 0} jump`;
+    if (msg) msg.textContent = `${clipTxt} (${extra} purged).`;
+  } else {
+    if (msg) msg.textContent = 'Could not scrub traces.';
+  }
+  setTimeout(() => { if (msg && msg.textContent.indexOf('purged') !== -1) msg.textContent = ''; }, 5000);
 }
 
 async function runHealthCheckNow() {
@@ -2937,46 +3048,227 @@ async function runHealthCheckNow() {
   const res = await callApi('run_security_health_check');
   if (res && res.ok && res.checks) {
     const c = res.checks;
-    const allOk = c.dpapi_secret && c.pin_state_ok && c.models_intact && c.audit_chain_intact;
+    const fails = Array.isArray(c.failed) ? c.failed : [];
+    const allOk = fails.length === 0 && c.dpapi_secret && c.pin_state_ok && c.models_intact && c.audit_chain_intact;
     if (msg) {
       msg.style.color = allOk ? 'var(--success)' : 'var(--warning)';
+      const ramTxt = (c.working_set_mb && c.working_set_mb > 0) ? ` · ${c.working_set_mb} MB RAM` : '';
+      const engTxt = c.rust_core ? ' · Rust core' : '';
       msg.textContent = allOk
-        ? `✓ All Guards Intact (DPAPI · Argon2id · ${c.face_templates_count} Face Angles · Audit Chain OK)`
-        : '⚠️ Integrity warning — check Settings > Audit Log.';
+        ? `All checks passed${ramTxt}${engTxt}.`
+        : `Failed: ${fails.join(', ') || 'check Security tab'}.`;
     }
   }
 }
 
-async function refreshVaultContentsCard() {
-  const res = await callApi('get_vault_contents_summary');
-  if (!res || !res.ok) return;
+function switchVaultSubTab(tab) {
+  ['files', 'notes', 'passgen'].forEach(t => {
+    const p = document.getElementById(`vtab-${t}`);
+    if (p) p.classList.toggle('hidden', t !== tab);
+  });
+  document.querySelectorAll('.vault-tab-btn').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-vtab') === tab);
+  });
+  if (tab === 'files') renderVaultBrowser();
+  if (tab === 'notes') loadVaultNotesNow();
+}
+
+function browseVaultDir(sub) {
+  currentVaultSubPath = sub || '';
+  armedShredRel = '';
+  renderVaultBrowser();
+}
+
+async function renderVaultBrowser() {
+  const listEl = document.getElementById('vault-browser-list');
   const badge = document.getElementById('vault-files-count-badge');
-  const listEl = document.getElementById('vault-recent-files-list');
-  if (badge) badge.textContent = `${res.files || 0} files · ${res.folders || 0} folders`;
-  if (listEl) {
-    if (Array.isArray(res.recent) && res.recent.length > 0) {
-      listEl.innerHTML = '';
-      res.recent.slice(0, 3).forEach(item => {
-        const row = document.createElement('div');
-        row.className = 'recent-file-row';
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = item.name;
-        const sizeSpan = document.createElement('span');
-        sizeSpan.className = 'mono';
-        sizeSpan.textContent = `${item.size_kb} KB`;
-        row.appendChild(nameSpan);
-        row.appendChild(sizeSpan);
-        listEl.appendChild(row);
-      });
-    } else {
-      listEl.textContent = 'Vault mounted at V:\\ — drop files or use Shred & Import.';
-    }
+  const crumb = document.getElementById('vault-crumb');
+  if (!listEl) return;
+  const q = (document.getElementById('vault-search-input')?.value || '').trim();
+  const res = await callApi('list_vault_files', currentVaultSubPath, q);
+  if (!res || !res.ok) { listEl.textContent = 'Vault locked.'; return; }
+  if (badge) badge.textContent = `${res.total_files || 0}f · ${res.total_folders || 0}d`;
+  if (crumb) crumb.textContent = res.path ? `${activeMountLabel()}${res.path}` : activeMountLabel();
+  if (!res.mounted) { listEl.textContent = 'Volume not mounted.'; return; }
+  listEl.innerHTML = '';
+  if (res.path) {
+    const up = res.path.split('/').slice(0, -1).join('/');
+    const upRow = document.createElement('div');
+    upRow.className = 'vfile-row';
+    upRow.innerHTML = '<div class="vfile-main"><span>↩</span><span class="vfile-name">.. (Parent folder)</span></div>';
+    upRow.onclick = () => browseVaultDir(up);
+    listEl.appendChild(upRow);
   }
+  if (!res.items || res.items.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size:11px;color:var(--text-faint);padding:6px 2px;';
+    empty.textContent = q ? 'No matching files.' : 'Empty folder — use Import & Shred or + Dir.';
+    listEl.appendChild(empty);
+    return;
+  }
+  res.items.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'vfile-row';
+    const main = document.createElement('div');
+    main.className = 'vfile-main';
+    const ico = item.is_dir ? '📁' : (item.is_encrypted ? '🔐' : '📄');
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'vfile-name';
+    nameSpan.textContent = item.name;
+    nameSpan.title = item.name;
+    main.appendChild(document.createTextNode(ico));
+    main.appendChild(nameSpan);
+    if (item.is_encrypted) {
+      const b = document.createElement('span');
+      b.className = 'vbadge-enc';
+      b.textContent = item.enc_mode === 'password' ? 'AES-PW' : 'AES';
+      main.appendChild(b);
+    }
+    main.onclick = () => {
+      if (item.is_dir) browseVaultDir(item.rel);
+      else openVaultItem(item.rel);
+    };
+    row.appendChild(main);
+    const acts = document.createElement('div');
+    acts.className = 'vfile-actions';
+    if (!item.is_dir) {
+      const meta = document.createElement('span');
+      meta.className = 'vfile-meta mono';
+      meta.textContent = item.size_kb >= 1024 ? `${(item.size_kb / 1024).toFixed(1)}M` : `${item.size_kb}K`;
+      acts.appendChild(meta);
+      const lockBtn = document.createElement('button');
+      lockBtn.type = 'button';
+      lockBtn.className = 'vact-btn';
+      lockBtn.textContent = item.is_encrypted ? 'Unlock' : 'Lock';
+      lockBtn.title = item.is_encrypted ? 'Decrypt AES-256-GCM' : 'Double-encrypt with AES-256-GCM';
+      lockBtn.onclick = (e) => { e.stopPropagation(); item.is_encrypted ? decryptVaultItem(item.rel) : encryptVaultItem(item.rel); };
+      acts.appendChild(lockBtn);
+      const shredBtn = document.createElement('button');
+      shredBtn.type = 'button';
+      const isArmed = (armedShredRel === item.rel);
+      shredBtn.className = 'vact-btn danger' + (isArmed ? ' armed' : '');
+      shredBtn.textContent = isArmed ? 'Sure?' : '✕';
+      shredBtn.title = isArmed ? 'Click again to permanently shred' : 'Shred file permanently';
+      shredBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (armedShredRel === item.rel) { shredVaultItem(item.rel); }
+        else { armedShredRel = item.rel; renderVaultBrowser(); setTimeout(() => { if (armedShredRel === item.rel) { armedShredRel = ''; renderVaultBrowser(); } }, 3500); }
+      };
+      acts.appendChild(shredBtn);
+    }
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  });
+}
+
+async function openVaultItem(rel) {
+  const msg = document.getElementById('lock-message');
+  const res = await callApi('open_vault_file', rel);
+  if (!res || !res.ok) if (msg) msg.textContent = friendlyMessage(res ? res.message : '', 'Could not open file.');
+}
+async function shredVaultItem(rel) {
+  armedShredRel = '';
+  const msg = document.getElementById('lock-message');
+  const res = await callApi('shred_vault_file', rel);
+  if (msg) msg.textContent = (res && res.ok) ? `Shredded '${res.filename}' (CSPRNG).` : friendlyMessage(res ? res.message : '', 'Shred failed.');
+  renderVaultBrowser();
+}
+async function encryptVaultItem(rel) {
+  const msg = document.getElementById('lock-message');
+  if (msg) msg.textContent = 'Double-encrypting with AES-256-GCM...';
+  const res = await callApi('encrypt_vault_file', rel, '');
+  if (msg) msg.textContent = (res && res.ok) ? `Double-locked '${res.filename}' (AES-256-GCM).` : friendlyMessage(res ? res.message : '', 'Encrypt failed.');
+  renderVaultBrowser();
+}
+async function decryptVaultItem(rel) {
+  const msg = document.getElementById('lock-message');
+  const res = await callApi('decrypt_vault_file', rel, '');
+  if (msg) msg.textContent = (res && res.ok) ? `Unlocked '${res.filename}' (GCM tag verified).` : friendlyMessage(res ? res.message : '', 'Decrypt failed.');
+  renderVaultBrowser();
+}
+function promptNewVaultFolder() {
+  const bar = document.getElementById('new-folder-bar');
+  if (!bar) return;
+  bar.classList.toggle('hidden');
+  if (!bar.classList.contains('hidden')) document.getElementById('new-folder-name')?.focus();
+}
+async function submitNewVaultFolder() {
+  const inp = document.getElementById('new-folder-name');
+  const msg = document.getElementById('lock-message');
+  const name = inp ? inp.value.trim() : '';
+  if (!name) return;
+  const res = await callApi('create_vault_folder', name, currentVaultSubPath);
+  if (res && res.ok) {
+    if (inp) inp.value = '';
+    document.getElementById('new-folder-bar')?.classList.add('hidden');
+    if (msg) msg.textContent = `Created folder '${res.name}'.`;
+    renderVaultBrowser();
+  } else if (msg) {
+    msg.textContent = friendlyMessage(res ? res.message : '', 'Could not create folder.');
+  }
+}
+async function loadVaultNotesNow() {
+  const ta = document.getElementById('vault-notes-textarea');
+  const st = document.getElementById('vault-notes-status');
+  const res = await callApi('get_vault_notes');
+  if (res && res.ok && ta) { ta.value = res.text || ''; if (st) st.textContent = 'AES-256-GCM + BitLocker'; }
+  else if (st) st.textContent = 'Vault not mounted.';
+}
+async function saveVaultNotesNow() {
+  const ta = document.getElementById('vault-notes-textarea');
+  const st = document.getElementById('vault-notes-status');
+  const res = await callApi('save_vault_notes', ta ? ta.value : '');
+  if (st) st.textContent = (res && res.ok) ? `Saved & encrypted (${res.bytes} B)` : friendlyMessage(res ? res.message : '', 'Save failed.');
+}
+async function genPasswordNow() {
+  const len = parseInt(document.getElementById('passgen-len')?.value || '20', 10);
+  const sym = !!document.getElementById('passgen-sym')?.checked;
+  const res = await callApi('generate_secure_password', len, sym);
+  const out = document.getElementById('passgen-val');
+  if (res && res.ok && out) out.textContent = res.password;
+}
+async function copyPasswordAutoWipe() {
+  const val = document.getElementById('passgen-val')?.textContent || '';
+  const msg = document.getElementById('lock-message');
+  if (!val || val === 'Click Generate') { await genPasswordNow(); return copyPasswordAutoWipe(); }
+  try {
+    await navigator.clipboard.writeText(val);
+    await callApi('schedule_clipboard_wipe', 30);
+    if (msg) msg.textContent = 'Password copied — auto-wiping clipboard in 30s.';
+  } catch (e) {
+    if (msg) msg.textContent = 'Copy blocked by browser.';
+  }
+}
+async function hardenHostNow() {
+  const msg = document.getElementById('sec-command-msg');
+  if (msg) msg.textContent = 'Applying +H +S +I & NTFS ACL Lockdown...';
+  const res = await callApi('harden_vault_host_now');
+  if (msg) msg.textContent = (res && res.ok) ? 'Vault container hidden & ACL-locked.' : friendlyMessage(res ? res.message : '', 'Hardening canceled or failed.');
+  refreshSecurityPosture(false);
+}
+async function trimRamEcoNow() {
+  const msg = document.getElementById('sec-command-msg');
+  const res = await callApi('offload_ram_now', true);
+  if (msg) {
+    msg.textContent = (res && res.ok && res.ws_before_mb >= 0)
+      ? `RAM trimmed: ${res.ws_before_mb} → ${res.ws_after_mb} MB`
+      : 'Sensitive RAM trimmed & models unloaded.';
+  }
+}
+async function refreshVaultContentsCard() {
+  const activeTab = document.querySelector('.vault-tab-btn.active')?.getAttribute('data-vtab') || 'files';
+  if (activeTab === 'files') renderVaultBrowser();
+}
+
+function activeMountLabel() {
+  const el = document.getElementById('metric-mount-val');
+  const raw = el ? el.textContent.trim() : '';
+  return raw || 'V:\\';
 }
 
 async function openExplorer() {
   const msgEl = document.getElementById('lock-message');
-  if (msgEl) msgEl.textContent = 'Opening V:\\ in File Explorer...';
+  if (msgEl) { msgEl.style.color = ''; msgEl.textContent = `Opening ${activeMountLabel()} in File Explorer...`; }
   const result = await callApi('open_explorer');
   if (result && result.ok) {
     if (msgEl) setTimeout(() => { msgEl.textContent = ''; }, 1500);

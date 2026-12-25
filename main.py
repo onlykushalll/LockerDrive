@@ -92,6 +92,10 @@ def _launch_vault_gui(reuse_daemon: bool = False):
 
 
 def main():
+    if getattr(sys, "frozen", False) and not os.environ.get("KS_DATA_DIR"):
+        _local_base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+        os.environ["KS_DATA_DIR"] = os.path.join(_local_base, "KushalStudios")
+
     args = _normalize_argv(sys.argv[1:])
     arg = args[0] if args else ""
     reuse_daemon = "--reuse-daemon" in args
@@ -100,7 +104,10 @@ def main():
     if arg == "--daemon" and len(args) >= 2:
         import _elevated_helper
         tok = args[2] if len(args) > 2 else None
-        ppid = int(args[3]) if len(args) > 3 else 0
+        try:
+            ppid = int(args[3]) if len(args) > 3 else 0
+        except (TypeError, ValueError):
+            ppid = 0
         _elevated_helper.run_daemon(args[1], explicit_token=tok, parent_pid=ppid)
         return
 
@@ -108,7 +115,12 @@ def main():
     if arg == "--helper-single" and len(args) >= 4:
         import _elevated_helper
         act, rpath, nonce = args[1], args[2], args[3]
-        res = _elevated_helper.do_unlock() if act == "unlock" else _elevated_helper.do_lock()
+        if act == "unlock":
+            res = _elevated_helper.do_unlock()
+        elif act == "lock":
+            res = _elevated_helper.do_lock()
+        else:
+            res = f"FAILED: unknown action {act!r}"
         try:
             with open(rpath, "w", encoding="utf-8") as f:
                 f.write(f"{nonce}|{res}")
@@ -119,7 +131,10 @@ def main():
     # 3. Subprocess Pygame Arcade launcher mode
     if arg == "--launch-game" and len(args) >= 2:
         from ui.games import GAMES
-        idx = int(args[1])
+        try:
+            idx = int(args[1])
+        except (TypeError, ValueError):
+            return
         if 0 <= idx < len(GAMES):
             import pygame
             pygame.init()

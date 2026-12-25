@@ -846,6 +846,8 @@ def enroll(abort_check=None, progress_callback=None) -> tuple[bool, str]:
         return False, "MODELS_MISSING"
 
     engine.reset_session()
+    engine._enroll_bonus_diags = {}
+    engine._enroll_bucket_state = {}
     lit_segments = [0] * NUM_DIAL_TICKS
     captured_poses: List[str] = []
     collected: List[Any] = []
@@ -1000,8 +1002,11 @@ def enroll(abort_check=None, progress_callback=None) -> tuple[bool, str]:
                 candidate_bucket = None
                 if detected_bucket in remaining:
                     candidate_bucket = detected_bucket
-                elif (time.monotonic() - bucket_started_at) >= 1.45:
-                    # Progressive accessibility fallback if user holds still in a valid live pose for >=2.0s
+                elif (
+                    (time.monotonic() - bucket_started_at) >= 2.2
+                    and (pose is None or float(getattr(pose, "quality", 1.0)) >= 0.40)
+                ):
+                    # Progressive accessibility fallback if user holds still in a valid live pose for >=2.2s
                     candidate_bucket = target_bucket
 
                 # Also harvest diagonal 3D octants (UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT)
@@ -1124,6 +1129,13 @@ def enroll(abort_check=None, progress_callback=None) -> tuple[bool, str]:
     finally:
         global _LAST_CAMERA_RELEASE_TS
         try:
+            if hasattr(engine, "_enroll_bonus_diags"):
+                engine._enroll_bonus_diags = {}
+            if hasattr(engine, "_enroll_bucket_state"):
+                engine._enroll_bucket_state = {}
+        except Exception:
+            pass
+        try:
             cap.release()
         finally:
             _LAST_CAMERA_RELEASE_TS = time.monotonic()
@@ -1238,15 +1250,20 @@ def verify(progress_callback=None, abort_check=None) -> tuple[bool, str]:
                 ):
                     try:
                         import numpy as np
+                        from facerecog_engine.enrollment import update_adaptive_centroid
                         owners = list(templates["owner"])
-                        old_c = np.asarray(owners[-1], dtype=np.float32).ravel()
-                        new_e = np.asarray(result.embedding, dtype=np.float32).ravel()
-                        if old_c.shape == new_e.shape:
-                            blended = 0.95 * old_c + 0.05 * (new_e / max(1e-6, float(np.linalg.norm(new_e))))
-                            b_norm = float(np.linalg.norm(blended))
-                            if b_norm > 1e-6:
-                                owners[-1] = (blended / b_norm).astype(np.float32)
-                                _save_templates(owners)
+                        prev_last = np.asarray(owners[-1], dtype=np.float32).ravel()
+                        updated = update_adaptive_centroid(
+                            owners,
+                            result.embedding,
+                            alpha=0.05,
+                            golden_anchor=owners[0],
+                            max_drift_cosine=0.72,
+                        )
+                        if len(updated) == len(owners):
+                            new_last = np.asarray(updated[-1], dtype=np.float32).ravel()
+                            if prev_last.shape == new_last.shape and not np.allclose(prev_last, new_last, atol=1e-6):
+                                _save_templates(updated)
                     except Exception:
                         pass
                 return True, f"MATCHED (recognition={result.recognition_score:.2f}, liveness={result.liveness_score:.2f})"

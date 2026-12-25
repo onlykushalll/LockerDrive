@@ -1,0 +1,19 @@
+[package]
+name = "locker_core"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "locker_core"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "ks_launcher"
+path = "src/bin/launcher.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

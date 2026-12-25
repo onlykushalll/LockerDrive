@@ -1,111 +1,48 @@
 <#
-build_all_in_one_exe.ps1 -- Builds the Production v18.0 Single-File Executable:
-  dist\Kushal Studios.exe
-  - ONE single .exe file (no visible _internal folder next to it!)
-  - Move or delete 'Kushal Studios.exe' and 100% of its internals/models move with it!
-  - Uses a persistent hidden %LOCALAPPDATA%\KushalStudios\.rt_v18 cache so startup is instant
-  - Includes only the 4 active ONNX models (det_10g, w600k_r50, midas_v21_small, minifasv2)
+build_all_in_one_exe.ps1 -- Instant-Launch Hybrid Rust + Pre-Extracted Runtime Build
+  1. dist\Kushal Studios.exe  (tiny ~233 KB native Rust launcher with icon & version info)
+  2. %LOCALAPPDATA%\KushalStudios\.rt\ks_core.exe + _internal\ (hidden pre-extracted runtime)
+  Eliminates 375 MB --onefile temp extraction on every click & eliminates _MEI race crashes!
 #>
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $Root = Split-Path $PSScriptRoot -Parent
 Set-Location $Root
 
-Write-Host "=== Building v18.0 True Single-File 'dist\Kushal Studios.exe' ===" -ForegroundColor Cyan
-
-# 1. Stop any running instance or daemon before cleaning dist/
-Get-Process -Name "Kushal Studios", "LockerDrive" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# 1. Stop any running instance
+Get-Process -Name "Kushal Studios", "ks_core", "LockerDrive" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 python -c "import sys; sys.path.insert(0, 'engine'); import vault_mount; vault_mount.stop_elevated_daemon()" 2>$null
 
-# 2. Clean all old builds & folders
-foreach ($d in @("build", "dist\LockerDrive", "dist\Kushal Studios", "dist\Kushal Studios.exe", "LockerDrive.spec")) {
-    if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+# 2. Ensure Rust binaries exist
+$RustDll = Join-Path $Root "native_rust\target\release\locker_core.dll"
+$RustLauncher = Join-Path $Root "native_rust\target\release\ks_launcher.exe"
+if (-not (Test-Path $RustDll) -or -not (Test-Path $RustLauncher)) {
+    Push-Location (Join-Path $Root "native_rust")
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+    Pop-Location
 }
+Copy-Item -Force $RustDll (Join-Path $Root "engine\locker_core.dll")
 
-# 3. Write clean Single-File Kushal Studios.spec (bundles ONLY the 4 active ONNX models + assets)
-$SpecContent = @'
-# -*- mode: python ; coding: utf-8 -*-
-import os
-import sys
-sys.setrecursionlimit(20000)
-
-from PyInstaller.utils.hooks import collect_all
-
-datas = [
-    ('ui/index.html', 'ui'),
-    ('assets', 'assets'),
-    ('FaceRecog-Engine/models/antispoof_minifasv2.onnx', 'FaceRecog-Engine/models'),
-    ('FaceRecog-Engine/models/midas_v21_small_256.onnx', 'FaceRecog-Engine/models'),
-    ('FaceRecog-Engine/models/models/buffalo_l/det_10g.onnx', 'FaceRecog-Engine/models/models/buffalo_l'),
-    ('FaceRecog-Engine/models/models/buffalo_l/w600k_r50.onnx', 'FaceRecog-Engine/models/models/buffalo_l'),
-]
-binaries = []
-hiddenimports = [
-    'webview', 'argon2', 'win32crypt', 'win32gui', 'win32ts', 'win32con', 'win32api',
-    'customtkinter', 'pygame', 'onnxruntime', 'cv2', 'anti_re',
-    'ai_regex', 'access_log', 'config', 'face_auth', 'local_anchor', 'pin_auth',
-    'recovery_auth', 'session_watch', 'state_binding', 'vault_mount', 'vault_secret',
-    '_elevated_helper', 'ui.app', 'ui.decoy_app', 'ui.appdata', 'ui.games',
-    'facerecog_engine', 'facerecog_engine.enrollment', 'facerecog_engine.template_store'
-]
-
-for pkg in ('onnxruntime', 'customtkinter', 'webview'):
-    d, b, h = collect_all(pkg)
-    datas.extend(d)
-    binaries.extend(b)
-    hiddenimports.extend(h)
-
-a = Analysis(
-    ['main.py'],
-    pathex=['.', 'engine', 'ui', 'FaceRecog-Engine'],
-    binaries=binaries,
-    datas=datas,
-    hiddenimports=hiddenimports,
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[
-        'simsimd', 'albumentations', 'scipy', 'pandas', 'pyarrow',
-        'numba', 'llvmlite', 'torch', 'torchvision', 'matplotlib',
-        'IPython', 'notebook', 'PyQt5', 'PyQt6', 'PySide2', 'PySide6'
-    ],
-    noarchive=False,
-    optimize=2,
-)
-pyz = PYZ(a.pure)
-
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [('O', None, 'OPTION'), ('O', None, 'OPTION')],
-    name='Kushal Studios',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon=['assets/kushal_studios_icon.ico'],
-)
-'@
-
-Set-Content -Path (Join-Path $Root "Kushal Studios.spec") -Value $SpecContent -Encoding UTF8
-
-Write-Host "[*] Compiling True Single-File 'dist\Kushal Studios.exe'..." -ForegroundColor Cyan
+# 3. Build PyInstaller --onedir ks_core
+if (Test-Path "build") { Remove-Item -Recurse -Force "build" -ErrorAction SilentlyContinue }
+if (Test-Path "dist\ks_core") { Remove-Item -Recurse -Force "dist\ks_core" -ErrorAction SilentlyContinue }
 python -OO -m PyInstaller --noconfirm --clean "Kushal Studios.spec"
-Remove-Item -Recurse -Force "build" -ErrorAction SilentlyContinue
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$SingleExe = Join-Path $Root "dist\Kushal Studios.exe"
-if (Test-Path $SingleExe) {
-    $SizeMB = [math]::Round((Get-Item $SingleExe).Length / 1MB, 1)
-    Write-Host ""
-    Write-Host "[SUCCESS] Built True Single-File Portable App: $SingleExe ($SizeMB MB)" -ForegroundColor Green
-    Write-Host "  -> 0 extra folders next to it -- move or delete 'Kushal Studios.exe' and everything moves with it!" -ForegroundColor Green
+# 4. Deploy hidden pre-extracted runtime to %LOCALAPPDATA%\KushalStudios\.rt
+$RtDir = Join-Path $env:LOCALAPPDATA "KushalStudios\.rt"
+if (Test-Path $RtDir) {
+    attrib -h -s $RtDir 2>$null
+    Remove-Item -Recurse -Force $RtDir -ErrorAction SilentlyContinue
 }
+New-Item -ItemType Directory -Force -Path (Split-Path $RtDir -Parent) | Out-Null
+Move-Item -Force (Join-Path $Root "dist\ks_core") $RtDir
+attrib +h $RtDir 2>$null
+
+# 5. Place native Rust launcher at dist\Kushal Studios.exe
+New-Item -ItemType Directory -Force -Path (Join-Path $Root "dist") | Out-Null
+Copy-Item -Force $RustLauncher (Join-Path $Root "dist\Kushal Studios.exe")
+
+# 6. Cleanup build scratch
+Remove-Item -Recurse -Force "build" -ErrorAction SilentlyContinue
+Write-Host "[SUCCESS] Built Instant-Launch Rust Hybrid: dist\Kushal Studios.exe + hidden .rt\ks_core.exe"

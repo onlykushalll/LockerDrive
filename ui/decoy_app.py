@@ -371,8 +371,17 @@ class DecoyApp(ctk.CTk):
 
         project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         launcher = os.path.join(project_root, "launch_game.py")
+        spawn_env = None
+        spawn_cwd = project_root
         if getattr(sys, "frozen", False):
             cmd = [sys.executable, "--launch-game", str(idx)]
+            spawn_cwd = os.path.dirname(sys.executable)
+            spawn_env = os.environ.copy()
+            for _k in list(spawn_env.keys()):
+                if _k.startswith("_PYI_") or _k == "_MEIPASS2":
+                    spawn_env.pop(_k, None)
+            spawn_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            spawn_env["KS_DATA_DIR"] = appdata.DATA_DIR
         elif os.path.isfile(launcher):
             cmd = [sys.executable, launcher, str(idx)]
         else:
@@ -380,7 +389,9 @@ class DecoyApp(ctk.CTk):
         try:
             self._active_game_proc = subprocess.Popen(
                 cmd,
-                cwd=project_root,
+                cwd=spawn_cwd,
+                env=spawn_env,
+                close_fds=True,
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
             )
             self._active_game_name = game["name"]
@@ -557,9 +568,17 @@ class DecoyApp(ctk.CTk):
             pass
         if getattr(sys, "frozen", False):
             exe_dir = os.path.dirname(sys.executable)
+            spawn_env = os.environ.copy()
+            for _k in list(spawn_env.keys()):
+                if _k.startswith("_PYI_") or _k == "_MEIPASS2":
+                    spawn_env.pop(_k, None)
+            spawn_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            spawn_env["KS_DATA_DIR"] = appdata.DATA_DIR
             subprocess.Popen(
                 [sys.executable, "--gui", "--reuse-daemon"],
                 cwd=exe_dir,
+                env=spawn_env,
+                close_fds=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
             self.destroy()
@@ -718,25 +737,34 @@ class DecoyApp(ctk.CTk):
         self.theme_menu.set(self.settings.get("theme", "light"))
         self.theme_menu.pack(anchor="w", padx=20, pady=4)
 
-        ctk.CTkLabel(frame, text="Game Audio FX Volume:", font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=20, pady=(12, 2))
+        ctk.CTkLabel(frame, text="Audio Volume:", font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=20, pady=(12, 2))
         vol_row = ctk.CTkFrame(frame, fg_color="transparent")
-        vol_row.pack(fill="x", padx=20, pady=4)
+        vol_row.pack(fill="x", padx=20, pady=(4, 14))
+        ctk.CTkButton(
+            vol_row, text="-", width=32, height=28, corner_radius=8,
+            fg_color=_ACCENT_PRIMARY, hover_color=_ACCENT_HOVER,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            command=lambda: self._step_volume(-5)
+        ).pack(side="left", padx=(0, 8))
         self.vol_slider = ctk.CTkSlider(
-            vol_row, from_=0, to=100, width=280,
+            vol_row, from_=0, to=100, number_of_steps=20, width=230,
             button_color=_ACCENT_PRIMARY, progress_color=_ACCENT_PRIMARY,
             command=self._set_volume
         )
         self.vol_slider.set(self.settings.get("volume", 80))
-        self.vol_slider.pack(side="left", padx=(0, 12))
+        self.vol_slider.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            vol_row, text="+", width=32, height=28, corner_radius=8,
+            fg_color=_ACCENT_PRIMARY, hover_color=_ACCENT_HOVER,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            command=lambda: self._step_volume(5)
+        ).pack(side="left", padx=(0, 12))
         self._vol_lbl = ctk.CTkLabel(
             vol_row, text=f"{self.settings.get('volume', 80)}%",
+            width=44, anchor="w",
             font=ctk.CTkFont(family="Consolas", size=13, weight="bold")
         )
         self._vol_lbl.pack(side="left")
-        ctk.CTkLabel(
-            frame, text="Games load the saved volume level automatically when launched.",
-            font=ctk.CTkFont(size=11), text_color=_MUTED_TEXT
-        ).pack(anchor="w", padx=20, pady=(0, 14))
 
         danger = ctk.CTkFrame(
             page, fg_color=_CARD_BG, corner_radius=14,
@@ -768,15 +796,7 @@ class DecoyApp(ctk.CTk):
         ).pack(anchor="w", padx=20, pady=(16, 6))
         ctk.CTkLabel(
             about,
-            text=(
-                "Kushal Studios v3.0 (Production Build 2026.10)\n"
-                "Engineered by: Kushal  •  Stack: Python, CustomTkinter, Pygame-CE\n\n"
-                "v3.0 Engineering Upgrades:\n"
-                "• DOMS Pastel Sky & Lavender aesthetic with Dark Indigo mode\n"
-                "• Instant (<1ms) pre-mounted view caching + live Arcade search filter\n"
-                "• Mtime-aware in-memory state cache + debounced atomic JSON persistence\n"
-                "• Live subprocess game watcher with automatic scoreboard refresh on exit"
-            ),
+            text="Kushal Studios v3.0  •  9 Mini-Games & Offline AI Chat",
             justify="left", font=ctk.CTkFont(size=12), text_color=_MUTED_TEXT
         ).pack(anchor="w", padx=20, pady=(0, 16))
 
@@ -791,7 +811,7 @@ class DecoyApp(ctk.CTk):
         self._set_status(f"Theme updated: {choice}")
 
     def _set_volume(self, value):
-        vol = int(value)
+        vol = max(0, min(100, int(round(float(value)))))
         self.settings["volume"] = vol
         try:
             self._vol_lbl.configure(text=f"{vol}%")
@@ -803,6 +823,23 @@ class DecoyApp(ctk.CTk):
             except Exception:
                 pass
         self._vol_save_after_id = self.after(180, lambda: appdata.save_settings(self.settings))
+
+    def _step_volume(self, delta):
+        cur = int(self.settings.get("volume", 80))
+        nxt = max(0, min(100, cur + int(delta)))
+        self.settings["volume"] = nxt
+        try:
+            self.vol_slider.set(nxt)
+            self._vol_lbl.configure(text=f"{nxt}%")
+        except Exception:
+            pass
+        if self._vol_save_after_id is not None:
+            try:
+                self.after_cancel(self._vol_save_after_id)
+            except Exception:
+                pass
+            self._vol_save_after_id = None
+        appdata.save_settings(self.settings)
 
     def _reset_stats(self):
         if messagebox.askyesno("Reset stats", "Wipe ALL play counts and high scores?\n(This cannot be undone)"):
@@ -822,16 +859,22 @@ class DecoyApp(ctk.CTk):
             appdata.save_settings(self.settings)
         except Exception:
             pass
+        _ml = "V"
+        try:
+            import config
+            _ml = str(config.CONFIG.mount_letter or "V").rstrip(":\\/").upper()
+        except Exception:
+            pass
         try:
             import vault_mount
-            if os.path.exists("V:\\"):
+            if os.path.exists(f"{_ml}:\\") or os.path.exists("V:\\"):
                 vault_mount.lock()
             vault_mount.stop_elevated_daemon()
         except Exception:
             pass
         try:
             import anti_re
-            anti_re.deep_forensic_scrub("V")
+            anti_re.deep_forensic_scrub(_ml)
         except Exception:
             pass
         try:

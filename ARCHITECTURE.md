@@ -20,7 +20,7 @@
 - **Hash-Chained Audit Log (`engine/access_log.py`):** Pipe/newline-sanitized append log verified by forward-linked SHA-256 chain hashes and keyed MACs.
 - **Session Watchdog (`engine/session_watch.py`):** Subscribes to `WM_WTSSESSION_CHANGE` (`Win+L` / RDP disconnect) to auto-lock mounted volumes immediately.
 
-## 3. Biometric Pipeline (`FaceRecog-Engine v2.0`)
+## 3. Biometric Pipeline (`FaceRecog-Engine v3.0`)
 
 - **4-Way Parallel Loader (`create_parallel`):** Loads RetinaFace (`det_10g`), ArcFace (`w600k_r50`), MiniFASNetV2, and MiDaS depth ONNX graphs concurrently.
 - **9-Angle 360° Enrollment (`BiometricEnroller`):** Combines Yaw/Pitch/Roll pose estimation, Laplacian sharpness gating, RANSAC cosine-median outlier pruning, and adaptive centroid refinement.

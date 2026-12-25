@@ -74,6 +74,9 @@ class Api:
         self._authenticated_this_session = False
         self._morphing_to_decoy = False
         self._pin_setup_done_this_session = False
+        self._eco_ram_mode = True
+        self._clip_timer = None
+        self._hotkey_stop = threading.Event()
         self._sync_config()
         self._migrate_face_templates()
         threading.Thread(target=self._prewarm_face_engine, daemon=True).start()
@@ -111,7 +114,7 @@ class Api:
         import vault_mount
         leftover_recovery_key = os.path.exists(
             os.path.join(config.CONFIG.host_dir, "RECOVERY_KEY-save_elsewhere_then_delete.txt")
-        ) or os.path.exists(r"E:\LockerDrive\RECOVERY_KEY-save_elsewhere_then_delete.txt")
+        )
         return {
             "drive_status": pin_auth.status(),
             "secret_registered": vault_secret.secret_exists(),
@@ -143,11 +146,26 @@ class Api:
     @_safe_api
     def update_drive_config(self, drive_letter, mount_letter="V", size_gb=20, auto_lock_minutes=5, stealth_cloak=True):
         import config
+        import pin_auth
+        dl = str(drive_letter).strip().rstrip(":\\/").upper()
+        ml = str(mount_letter).strip().rstrip(":\\/").upper()
+        if len(dl) != 1 or not dl.isalpha() or len(ml) != 1 or not ml.isalpha() or dl == ml:
+            return {"ok": False, "message": "INVALID_DRIVE_LETTER"}
+        sz = int(size_gb)
+        idle = int(auto_lock_minutes)
+        if sz < 1 or sz > 1024 or idle < 1 or idle > 1440:
+            return {"ok": False, "message": "INVALID_CONFIG_VALUE"}
+        st = pin_auth.status()
+        is_initialized = (st == "READY" or str(st).startswith("LOCKED:"))
+        if is_initialized and not self._authenticated_this_session:
+            # Unauthenticated callers on an initialized vault may not alter auto-lock or stealth settings
+            if (idle != int(config.CONFIG.auto_lock_minutes)) or (bool(stealth_cloak) != bool(config.CONFIG.stealth_cloak)):
+                return {"ok": False, "message": "NOT_AUTHENTICATED"}
         summary = config.save_persisted_config(
-            drive_letter=str(drive_letter),
-            mount_letter=str(mount_letter),
-            size_gb=int(size_gb),
-            auto_lock_minutes=int(auto_lock_minutes),
+            drive_letter=dl,
+            mount_letter=ml,
+            size_gb=sz,
+            auto_lock_minutes=idle,
             stealth_cloak=bool(stealth_cloak),
         )
         return {"ok": True, "config": summary}
@@ -162,19 +180,29 @@ class Api:
     def create_vault_volume(self, drive_letter, size_gb, mount_letter, vault_password):
         if not vault_password or len(str(vault_password)) < 6:
             return {"ok": False, "message": "PASSWORD_TOO_SHORT"}
+        dl = str(drive_letter).strip().rstrip(":\\/").upper()
+        ml = str(mount_letter).strip().rstrip(":\\/").upper()
+        if len(dl) != 1 or not dl.isalpha() or len(ml) != 1 or not ml.isalpha() or dl == ml:
+            return {"ok": False, "message": "INVALID_DRIVE_LETTER"}
+        sz = int(size_gb)
+        if sz < 1 or sz > 1024:
+            return {"ok": False, "message": "INVALID_SIZE_GB"}
         import config
         import vault_secret
         import vault_mount
-        summary = config.save_persisted_config(
-            drive_letter=str(drive_letter),
-            mount_letter=str(mount_letter),
-            size_gb=int(size_gb),
-        )
+        if vault_secret.secret_exists() and not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        target_vhdx = os.path.join(f"{dl}:\\LockerDrive", "lockerdrive.vhdx")
         ok, rk_or_err = vault_mount.provision_new_vault(
-            summary["vhdx_path"], int(size_gb), summary["mount_letter"], str(vault_password)
+            target_vhdx, sz, ml, str(vault_password)
         )
         if not ok:
             return {"ok": False, "message": rk_or_err}
+        config.save_persisted_config(
+            drive_letter=dl,
+            mount_letter=ml,
+            size_gb=sz,
+        )
         vault_secret.save_secret(str(vault_password))
         return {"ok": True, "bitlocker_recovery_key": rk_or_err, "config": config.get_config_summary()}
 
@@ -182,13 +210,34 @@ class Api:
     def expand_vault_volume(self, new_size_gb):
         if not self._authenticated_this_session:
             return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        import shutil
         import config
         import vault_mount
+        try:
+            sz = int(new_size_gb)
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "INVALID_SIZE_GB"}
+        current_gb = int(config.CONFIG.size_gb)
+        mnt_root = f"{config.CONFIG.mount_letter}:\\"
+        if os.path.exists(mnt_root):
+            try:
+                actual_gb = int(round(shutil.disk_usage(mnt_root).total / (1024 ** 3)))
+                if actual_gb > 0:
+                    current_gb = max(current_gb, actual_gb)
+            except OSError:
+                pass
+        if sz < 2 or sz > 1024 or sz <= current_gb:
+            return {"ok": False, "message": f"FAILED: Choose a size larger than {current_gb} GB (max 1024 GB)."}
         ok, msg = vault_mount.expand_vault_storage(
-            config.CONFIG.vhdx_path, int(new_size_gb), config.CONFIG.mount_letter
+            config.CONFIG.vhdx_path, sz, config.CONFIG.mount_letter
         )
+        try:
+            import access_log
+            access_log.record("EXPAND", f"{sz}GB:{'OK' if ok else str(msg)[:80]}")
+        except Exception:
+            pass
         if ok:
-            config.save_persisted_config(size_gb=int(new_size_gb))
+            config.save_persisted_config(size_gb=sz)
         return {"ok": ok, "message": msg}
 
     @_safe_api
@@ -227,6 +276,12 @@ class Api:
                     used_pct = int(round((usage.used / usage.total) * 100))
             except Exception:
                 pass
+        host_free_gb = 0.0
+        if drive_connected:
+            try:
+                host_free_gb = round(shutil.disk_usage(getattr(pin_auth, "_DRIVE_ROOT", config.CONFIG.drive_root)).free / (1024 ** 3), 1)
+            except Exception:
+                pass
         tpl_count = 0
         if hasattr(face_auth, "enrolled_template_count"):
             tpl_count = face_auth.enrolled_template_count()
@@ -238,6 +293,7 @@ class Api:
             "mounted": mounted,
             "mount_letter": active_mnt,
             "drive_root": getattr(pin_auth, "_DRIVE_ROOT", config.CONFIG.drive_root),
+            "host_free_gb": host_free_gb,
             "total_gb": total_gb,
             "used_gb": used_gb,
             "free_gb": free_gb,
@@ -334,6 +390,12 @@ class Api:
     def verify_pin(self, pin):
         import pin_auth
         import access_log
+        if self._check_duress_pin(pin):
+            self._pending_pin_unlock = False
+            self._authenticated_this_session = False
+            access_log.record("DURESS_PIN", "CAMOUFLAGE_TRIGGERED")
+            self.launch_decoy_camouflage()
+            return {"ok": False, "message": "DURESS_ACTIVATED"}
         result = pin_auth.verify(pin)
         access_log.record("PIN", result)
         if result != "OK":
@@ -387,7 +449,9 @@ class Api:
                 self._scan_state = {
                     "active": True, "done": False,
                     "phase": "VERIFIED_MOUNTING",
-                    "recognition": 0.98, "liveness": 0.95, "quality": 0.90,
+                    "recognition": float(self._scan_state.get("recognition", 0.0)),
+                    "liveness": float(self._scan_state.get("liveness", 0.0)),
+                    "quality": float(self._scan_state.get("quality", 0.0)),
                     "message": msg,
                 }
             unlock_result = self._do_unlock() if ok else None
@@ -402,6 +466,13 @@ class Api:
             }
         finally:
             self._face_lock.release()
+            # Low-RAM Eco Mode: drop ~250-380 MB ONNX models immediately after scan completes
+            if getattr(self, "_eco_ram_mode", True):
+                try:
+                    import anti_re
+                    anti_re.offload_sensitive_ram(unload_ai_models=True)
+                except Exception:
+                    pass
 
     @_safe_api
     def get_scan_progress(self):
@@ -437,16 +508,20 @@ class Api:
         if not password or len(str(password)) < 1:
             return {"ok": False, "message": "EMPTY_PASSWORD"}
         import vault_secret
+        if vault_secret.secret_exists() and not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
         vault_secret.save_secret(str(password))
         return {"ok": True, "message": "SECRET_REGISTERED"}
 
     @_safe_api
     def lock_vault(self):
-        if not self._is_vault_mounted():
-            self._authenticated_this_session = False
-            self._unlocked_at = 0.0
-            return {"ok": True, "message": "ALREADY_LOCKED"}
         with self._vault_lock:
+            self._pending_pin_unlock = False
+            self._scan_abort.set()
+            if not self._is_vault_mounted():
+                self._authenticated_this_session = False
+                self._unlocked_at = 0.0
+                return {"ok": True, "message": "ALREADY_LOCKED"}
             import vault_mount
             import access_log
             try:
@@ -456,7 +531,6 @@ class Api:
                 if ok:
                     self._authenticated_this_session = False
                     self._unlocked_at = 0.0
-                    self._scan_abort.set()
                 return {"ok": ok, "message": msg}
             except Exception as e:
                 access_log.record("LOCK", f"ERROR:{type(e).__name__}")
@@ -562,6 +636,12 @@ class Api:
             return {"ok": ok, "message": msg}
         finally:
             self._face_lock.release()
+            if getattr(self, "_eco_ram_mode", True):
+                try:
+                    import anti_re
+                    anti_re.offload_sensitive_ram(unload_ai_models=True)
+                except Exception:
+                    pass
 
     @_safe_api
     def stop_face_scan(self):
@@ -631,43 +711,128 @@ class Api:
         if not self._window:
             return {"ok": False, "message": "NO_WINDOW"}
         try:
-            picked = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False)
+            picked = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
             if not picked:
                 return {"ok": False, "message": "CANCELED"}
-            src_path = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
-            if not os.path.isfile(src_path):
+            src_list = list(picked) if isinstance(picked, (list, tuple)) else [str(picked)]
+            src_list = [p for p in src_list if p and os.path.isfile(p)]
+            if not src_list:
                 return {"ok": False, "message": "CANCELED"}
-            if os.path.splitdrive(os.path.abspath(src_path))[0].upper() == target_dir[:2].upper():
-                return {"ok": False, "message": "ALREADY_IN_VAULT"}
-            dest_path = os.path.join(target_dir, os.path.basename(src_path))
-            shutil.copy2(src_path, dest_path)
-            # Verify copy before shredding source
-            if os.path.exists(dest_path) and os.path.getsize(dest_path) == os.path.getsize(src_path):
-                sz = os.path.getsize(src_path)
-                with open(src_path, "ba+", buffering=0) as f:
-                    f.seek(0)
-                    f.write(secrets.token_bytes(min(sz, 1024 * 1024)))
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.remove(src_path)
-                import access_log
-                access_log.record("SHRED_IMPORT", os.path.basename(dest_path))
-                return {"ok": True, "filename": os.path.basename(dest_path)}
-            return {"ok": False, "message": "COPY_VERIFY_FAILED"}
+            import native_core
+            import anti_re
+            import access_log
+            imported = []
+            errors = []
+            for src_path in src_list:
+                if os.path.splitdrive(os.path.abspath(src_path))[0].upper() == target_dir[:2].upper():
+                    errors.append("ALREADY_IN_VAULT")
+                    continue
+                src_size = os.path.getsize(src_path)
+                try:
+                    free_bytes = shutil.disk_usage(target_dir).free
+                    if free_bytes < src_size + (1024 * 1024):
+                        errors.append("INSUFFICIENT_VAULT_SPACE")
+                        continue
+                except OSError:
+                    pass
+                base_name = os.path.basename(src_path)
+                stem, ext = os.path.splitext(base_name)
+                dest_path = os.path.join(target_dir, base_name)
+                counter = 1
+                while os.path.exists(dest_path):
+                    dest_path = os.path.join(target_dir, f"{stem} ({counter}){ext}")
+                    counter += 1
+                shutil.copy2(src_path, dest_path)
+                if os.path.exists(dest_path) and native_core.verify_file_match(src_path, dest_path):
+                    anti_re.secure_shred_file(src_path)
+                    access_log.record("SHRED_IMPORT", os.path.basename(dest_path))
+                    imported.append(os.path.basename(dest_path))
+                else:
+                    try:
+                        if os.path.exists(dest_path):
+                            os.remove(dest_path)
+                    except OSError:
+                        pass
+                    errors.append("SHA256_VERIFY_FAILED")
+            if imported:
+                return {
+                    "ok": True,
+                    "filename": imported[0],
+                    "filenames": imported,
+                    "count": len(imported),
+                    "failed": len(errors),
+                    "verified_sha256": True,
+                }
+            return {"ok": False, "message": errors[0] if errors else "CANCELED"}
         except Exception as e:
             return {"ok": False, "message": f"ERROR:{type(e).__name__}"}
 
     @_safe_api
     def scrub_clipboard(self):
-        """Wipes sensitive plaintext from the Windows clipboard."""
+        """Wipes sensitive plaintext from the Windows clipboard and verifies it is empty."""
         try:
-            import ctypes
-            if ctypes.windll.user32.OpenClipboard(0):
-                ctypes.windll.user32.EmptyClipboard()
-                ctypes.windll.user32.CloseClipboard()
-            return {"ok": True}
+            import native_core
+            ok = native_core.clear_clipboard()
+            return {"ok": bool(ok), "cleared": bool(ok)}
         except Exception:
-            return {"ok": False}
+            return {"ok": False, "cleared": False}
+
+    @_safe_api
+    def schedule_clipboard_wipe(self, seconds=30):
+        """Schedules a verified automatic Windows clipboard wipe after N seconds."""
+        try:
+            delay = max(3, min(300, int(seconds)))
+        except (TypeError, ValueError):
+            delay = 30
+        old = getattr(self, "_clip_timer", None)
+        if old is not None:
+            try:
+                old.cancel()
+            except Exception:
+                pass
+        def _wipe():
+            try:
+                self.scrub_clipboard()
+            except Exception:
+                pass
+        t = threading.Timer(delay, _wipe)
+        t.daemon = True
+        t.start()
+        self._clip_timer = t
+        return {"ok": True, "seconds": delay}
+
+    @_safe_api
+    def get_ram_usage(self):
+        """Returns live process Working Set MB and native Rust acceleration status."""
+        import native_core
+        return {
+            "ok": True,
+            "working_set_mb": native_core.get_working_set_mb(),
+            "rust_active": native_core.is_rust_active(),
+            "eco_ram_mode": bool(getattr(self, "_eco_ram_mode", True)),
+        }
+
+    @_safe_api
+    def verify_file_integrity(self):
+        """Streams SHA-256 hashes (via Rust) across all active ONNX models & ui/index.html."""
+        import native_core
+        import face_auth
+        targets = [
+            os.path.join(face_auth.MODEL_DIR, "antispoof_minifasv2.onnx"),
+            os.path.join(face_auth.MODEL_DIR, "midas_v21_small_256.onnx"),
+            os.path.join(face_auth.MODEL_DIR, "models", "buffalo_l", "det_10g.onnx"),
+            os.path.join(face_auth.MODEL_DIR, "models", "buffalo_l", "w600k_r50.onnx"),
+            _resolve_asset_path("ui", "index.html"),
+        ]
+        results = {}
+        all_ok = True
+        for p in targets:
+            name = os.path.basename(p)
+            digest = native_core.sha256_file(p) if os.path.isfile(p) else None
+            results[name] = bool(digest)
+            if not digest:
+                all_ok = False
+        return {"ok": all_ok, "files": results, "rust_active": native_core.is_rust_active()}
 
     @_safe_api
     def run_security_health_check(self):
@@ -689,6 +854,19 @@ class Api:
             face_auth._verify_models()
         except Exception:
             checks["models_intact"] = False
+        try:
+            import native_core
+            checks["rust_core"] = native_core.is_rust_active()
+            checks["working_set_mb"] = native_core.get_working_set_mb()
+        except Exception:
+            checks["rust_core"] = False
+            checks["working_set_mb"] = -1.0
+        failed = []
+        if not checks["dpapi_secret"]: failed.append("Key Seal")
+        if not checks["pin_state_ok"]: failed.append("PIN State")
+        if not checks["models_intact"]: failed.append("Face Models")
+        if not checks["audit_chain_intact"]: failed.append("Audit Log")
+        checks["failed"] = failed
         return {"ok": True, "checks": checks}
 
     @_safe_api
@@ -697,14 +875,17 @@ class Api:
         import pin_auth
         import access_log
         if self._check_duress_pin(pin):
+            self._pending_pin_unlock = False
+            self._authenticated_this_session = False
             access_log.record("DURESS_PIN", "CAMOUFLAGE_TRIGGERED")
             self.launch_decoy_camouflage()
             return {"ok": False, "message": "DURESS_ACTIVATED"}
         result = pin_auth.verify(pin)
         access_log.record("PIN", result)
         if result != "OK":
-            last_b64 = str(self._scan_state.get("frame_b64", ""))
-            self._capture_intruder_mugshot(f"Failed PIN ({result})", frame_b64=last_b64)
+            if str(result).startswith(("WRONG", "INVALID")):
+                last_b64 = str(self._scan_state.get("frame_b64", ""))
+                self._capture_intruder_mugshot(f"Failed PIN ({result})", frame_b64=last_b64)
             return {"ok": False, "message": result}
         self._pending_pin_unlock = True
         return {"ok": True, "message": "PIN_VERIFIED"}
@@ -725,28 +906,69 @@ class Api:
         """Live toggle for Win32 WDA_EXCLUDEFROMCAPTURE (blocks screenshots/OBS/Discord capture)."""
         try:
             import ctypes
-            hwnd = ctypes.windll.user32.FindWindowW(None, "LockerDrive")
-            if hwnd:
-                flag = 0x00000011 if enable else 0x00000000
-                ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, flag)
+            u32 = ctypes.windll.user32
+            hwnd = u32.FindWindowW(None, "LockerDrive")
+            if not hwnd:
+                my_pid = os.getpid()
+                found = []
+                WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+                def _cb(h, _lp):
+                    pid = ctypes.c_ulong(0)
+                    u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                    if pid.value == my_pid and u32.IsWindowVisible(h):
+                        found.append(h)
+                        return False
+                    return True
+                u32.EnumWindows(WNDENUMPROC(_cb), 0)
+                hwnd = found[0] if found else 0
+            if not hwnd:
+                return {
+                    "ok": False,
+                    "enabled": bool(getattr(self, "_capture_shield_on", False)),
+                    "message": "WINDOW_NOT_FOUND",
+                }
+            flag = 0x00000011 if enable else 0x00000000
+            res = ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, flag)
+            if not res:
+                return {
+                    "ok": False,
+                    "enabled": bool(getattr(self, "_capture_shield_on", False)),
+                    "message": "SET_AFFINITY_FAILED",
+                }
             self._capture_shield_on = bool(enable)
             return {"ok": True, "enabled": self._capture_shield_on}
         except Exception as e:
-            return {"ok": False, "message": f"ERROR:{type(e).__name__}"}
+            return {
+                "ok": False,
+                "enabled": bool(getattr(self, "_capture_shield_on", False)),
+                "message": f"ERROR:{type(e).__name__}",
+            }
 
     @_safe_api
     def launch_decoy_camouflage(self):
         r"""Boss-Key Camouflage: immediately locks V:\, scrubs clipboard, and launches Kushal Studios."""
         try:
             self._morphing_to_decoy = True
+            self._pending_pin_unlock = False
+            self._authenticated_this_session = False
+            self._scan_abort.set()
             self.scrub_clipboard()
-            if self._is_vault_mounted():
-                self.lock_vault()
+            self.lock_vault()
             import subprocess
             if getattr(sys, "frozen", False):
+                spawn_env = os.environ.copy()
+                for _k in list(spawn_env.keys()):
+                    if _k.startswith("_PYI_") or _k == "_MEIPASS2":
+                        spawn_env.pop(_k, None)
+                spawn_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                if not spawn_env.get("KS_DATA_DIR"):
+                    _local_base = spawn_env.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+                    spawn_env["KS_DATA_DIR"] = os.path.join(_local_base, "KushalStudios")
                 subprocess.Popen(
                     [sys.executable, "--decoy", "--reuse-daemon"],
                     cwd=os.path.dirname(sys.executable),
+                    env=spawn_env,
+                    close_fds=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
                 )
             else:
@@ -782,16 +1004,26 @@ class Api:
         except Exception:
             models_ok = False
         tpl_cnt = face_auth.enrolled_template_count()
-        score = 60
-        if vault_secret.secret_exists(): score += 10
-        if tpl_cnt >= 5: score += 10
-        if intact: score += 10
-        if models_ok: score += 10
+        dpapi_bound = vault_secret.secret_exists()
+        pin_status = pin_auth.status()
+        pin_ready = pin_status == "READY" or str(pin_status).startswith("LOCKED:")
+        recovery_ready = recovery_auth.exists()
+        shield_on = bool(getattr(self, "_capture_shield_on", False))
+        score = 0
+        if dpapi_bound: score += 15
+        if pin_ready: score += 15
+        if recovery_ready: score += 10
+        if tpl_cnt >= 5: score += 20
+        elif tpl_cnt > 0: score += 10
+        if intact: score += 15
+        if models_ok: score += 15
+        if shield_on: score += 10
         return {
             "ok": True,
             "score": min(100, score),
-            "dpapi_bound": vault_secret.secret_exists(),
-            "recovery_ready": recovery_auth.exists(),
+            "dpapi_bound": dpapi_bound,
+            "pin_ready": pin_ready,
+            "recovery_ready": recovery_ready,
             "face_angles": tpl_cnt,
             "models_intact": models_ok,
             "chain_intact": intact,
@@ -799,7 +1031,15 @@ class Api:
             "uac_daemon": vault_mount.is_daemon_running(),
             "stealth_cloak": config.CONFIG.stealth_cloak,
             "auto_lock_minutes": config.CONFIG.auto_lock_minutes,
-            "capture_shield": getattr(self, "_capture_shield_on", False),
+            "capture_shield": shield_on,
+            "duress_pin_enabled": os.path.isfile(os.path.join(
+                os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local"),
+                "LockerDrive", "duress_pin.dpapi"
+            )),
+            "host_protection": vault_mount.check_host_protection(config.CONFIG.host_dir, config.CONFIG.vhdx_path),
+            "rust_core": (__import__("native_core").is_rust_active() if "native_core" in sys.modules else False),
+            "working_set_mb": (__import__("native_core").get_working_set_mb() if "native_core" in sys.modules else -1.0),
+            "failed_checks": [lbl for ok_f, lbl in ((dpapi_bound, "Key Seal"), (pin_ready, "PIN State"), (models_ok, "Face Models"), (intact, "Audit Log")) if not ok_f],
             "ok_unlocks": ok_unlocks,
             "blocked_attempts": blocked,
             "recent_events": entries[-12:],
@@ -818,6 +1058,15 @@ class Api:
                 import face_auth
                 b64_img = frame_b64
                 if not b64_img:
+                    # Do not hijack the camera during active Face ID scan/enrollment or automated tests
+                    if (
+                        self._scan_state.get("active")
+                        or self._enroll_state.get("active")
+                        or os.environ.get("LOCKERDRIVE_TESTING") == "1"
+                        or "unittest" in sys.modules
+                        or "pytest" in sys.modules
+                    ):
+                        return
                     cap = face_auth._open_camera()
                     try:
                         if cap and cap.isOpened():
@@ -845,11 +1094,15 @@ class Api:
                 fname = f"intruder_{int(time.time() * 1000)}.dpapi"
                 with open(os.path.join(intruder_dir, fname), "wb") as f:
                     f.write(enc)
-                # Keep latest 12 mugshots
+                # Keep latest 12 mugshots (shred rotated files)
                 files = sorted(glob.glob(os.path.join(intruder_dir, "intruder_*.dpapi")))
                 for old_f in files[:-12]:
-                    try: os.remove(old_f)
-                    except OSError: pass
+                    try:
+                        import anti_re
+                        anti_re.secure_shred_file(old_f)
+                    except Exception:
+                        try: os.remove(old_f)
+                        except OSError: pass
             except Exception:
                 pass
         threading.Thread(target=_worker, daemon=True).start()
@@ -887,8 +1140,12 @@ class Api:
             "LockerDrive", "intruders"
         )
         for p in glob.glob(os.path.join(intruder_dir, "intruder_*.dpapi")):
-            try: os.remove(p)
-            except OSError: pass
+            try:
+                import anti_re
+                anti_re.secure_shred_file(p)
+            except Exception:
+                try: os.remove(p)
+                except OSError: pass
         return {"ok": True}
 
     @_safe_api
@@ -901,43 +1158,18 @@ class Api:
 
     @_safe_api
     def scrub_forensic_traces(self):
+        """Purges Windows Recent-Docs (.lnk), Explorer MRU, clipboard, and zeroes sensitive RAM."""
+        self._scan_state["frame_b64"] = ""
+        self._enroll_state["frame_b64"] = ""
         try:
             import config
             import anti_re
-            self._scan_state["frame_b64"] = ""
-            self._enroll_state["frame_b64"] = ""
             res = anti_re.deep_forensic_scrub(config.CONFIG.mount_letter)
             anti_re.offload_sensitive_ram(unload_ai_models=False)
             return res
-        except Exception:
-            pass
-        """Purges Windows Recent-Docs (.lnk) shortcuts pointing to V:\\ and wipes clipboard."""
-        self.scrub_clipboard()
-        removed_lnks = 0
-        try:
-            import config
-            letter = config.CONFIG.mount_letter.upper()
-            mnt_prefix = f"{letter}:\\".encode("ascii", errors="ignore")
-            mnt_utf16 = f"{letter}:\\".encode("utf-16le", errors="ignore")
-            recent_dir = os.path.join(
-                os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
-                "Microsoft", "Windows", "Recent"
-            )
-            if os.path.exists(recent_dir):
-                for fn in os.listdir(recent_dir):
-                    if not fn.lower().endswith(".lnk"):
-                        continue
-                    fp = os.path.join(recent_dir, fn)
-                    try:
-                        data = open(fp, "rb").read(16384)
-                        if mnt_prefix in data or mnt_utf16 in data or b"LockerDrive" in data:
-                            os.remove(fp)
-                            removed_lnks += 1
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        return {"ok": True, "removed_lnks": removed_lnks}
+        except Exception as e:
+            self.scrub_clipboard()
+            return {"ok": False, "removed_lnks": 0, "message": f"SCRUB_ERROR:{type(e).__name__}"}
 
     @_safe_api
     def set_duress_pin(self, panic_pin):
@@ -980,6 +1212,282 @@ class Api:
         except Exception:
             return False
 
+    def _safe_vault_path(self, rel_path=""):
+        import config
+        mnt = f"{config.CONFIG.mount_letter}:\\"
+        root = os.path.abspath(mnt if os.path.exists(mnt) else "V:\\")
+        clean_rel = str(rel_path or "").replace("/", "\\").lstrip("\\")
+        if ".." in clean_rel.split("\\"):
+            return root, None
+        full = os.path.abspath(os.path.join(root, clean_rel)) if clean_rel else root
+        if not full.lower().startswith(root.lower()):
+            return root, None
+        return root, full
+
+    @_safe_api
+    def list_vault_files(self, subpath="", query=""):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, target = self._safe_vault_path(subpath)
+        if not os.path.exists(root):
+            return {"ok": True, "mounted": False, "path": "", "items": [], "total_files": 0, "total_folders": 0}
+        if not target or not os.path.isdir(target):
+            return {"ok": False, "message": "INVALID_PATH"}
+        q = str(query or "").strip().lower()
+        items = []
+        total_files = 0
+        total_folders = 0
+        skip_names = {"$recycle.bin", "system volume information", ".locker_notes.ksenc", ".locker_notes.txt"}
+        try:
+            import crypto_envelope
+        except Exception:
+            crypto_envelope = None
+        try:
+            for entry in os.scandir(target):
+                if entry.name.lower() in skip_names:
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                if is_dir:
+                    total_folders += 1
+                else:
+                    total_files += 1
+                if q and q not in entry.name.lower():
+                    continue
+                try:
+                    st = entry.stat()
+                    rel = os.path.relpath(entry.path, root).replace("\\", "/")
+                    is_enc = (not is_dir) and entry.name.lower().endswith(".ksenc")
+                    enc_mode = ""
+                    if is_enc and crypto_envelope:
+                        meta = crypto_envelope.inspect_envelope(entry.path)
+                        enc_mode = meta.get("mode", "") if meta.get("valid") else ""
+                    items.append({
+                        "name": entry.name,
+                        "rel": rel,
+                        "is_dir": is_dir,
+                        "is_encrypted": is_enc,
+                        "enc_mode": enc_mode,
+                        "size_bytes": 0 if is_dir else int(st.st_size),
+                        "size_kb": 0.0 if is_dir else round(st.st_size / 1024.0, 1),
+                        "mtime": int(st.st_mtime),
+                        "ext": "" if is_dir else os.path.splitext(entry.name)[1].lower().lstrip("."),
+                    })
+                except OSError:
+                    continue
+            items.sort(key=lambda x: (0 if x["is_dir"] else 1, x["name"].lower()))
+        except Exception as e:
+            return {"ok": False, "message": f"ERROR:{type(e).__name__}"}
+        cur_rel = "" if os.path.abspath(target) == os.path.abspath(root) else os.path.relpath(target, root).replace("\\", "/")
+        return {
+            "ok": True,
+            "mounted": True,
+            "root": root,
+            "path": cur_rel,
+            "items": items[:200],
+            "total_files": total_files,
+            "total_folders": total_folders,
+        }
+
+    @_safe_api
+    def open_vault_file(self, rel_path):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, full = self._safe_vault_path(rel_path)
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        if not full or not os.path.exists(full):
+            return {"ok": False, "message": "FILE_NOT_FOUND"}
+        try:
+            os.startfile(full)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "message": f"ERROR:{type(e).__name__}"}
+
+    @_safe_api
+    def shred_vault_file(self, rel_path):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, full = self._safe_vault_path(rel_path)
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        if not full or not os.path.isfile(full) or os.path.abspath(full) == os.path.abspath(root):
+            return {"ok": False, "message": "INVALID_FILE"}
+        import anti_re
+        import access_log
+        name = os.path.basename(full)
+        anti_re.secure_shred_file(full)
+        if not os.path.exists(full):
+            access_log.record("SHRED_FILE", name)
+            return {"ok": True, "filename": name}
+        return {"ok": False, "message": "FAILED: Could not shred file (close it if open)."}
+
+    @_safe_api
+    def create_vault_folder(self, name, parent_rel=""):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(name or "")).strip().rstrip(".")
+        if not clean or clean in (".", ".."):
+            return {"ok": False, "message": "FAILED: Enter a valid folder name."}
+        root, parent = self._safe_vault_path(parent_rel)
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        if not parent or not os.path.isdir(parent):
+            return {"ok": False, "message": "INVALID_PATH"}
+        target = os.path.join(parent, clean)
+        if os.path.exists(target):
+            return {"ok": False, "message": "FAILED: Folder already exists."}
+        try:
+            os.makedirs(target, exist_ok=False)
+            return {"ok": True, "name": clean}
+        except Exception as e:
+            return {"ok": False, "message": f"FAILED: {type(e).__name__}"}
+
+    @_safe_api
+    def encrypt_vault_file(self, rel_path, password=""):
+        """Double-encrypts a file inside V:\\ with AES-256-GCM (.ksenc) and shreds plaintext."""
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, full = self._safe_vault_path(rel_path)
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        if not full or not os.path.isfile(full):
+            return {"ok": False, "message": "INVALID_FILE"}
+        if full.lower().endswith(".ksenc"):
+            return {"ok": False, "message": "FAILED: File is already double-encrypted."}
+        try:
+            import crypto_envelope
+            import access_log
+            pw = str(password or "").strip() or None
+            dest = crypto_envelope.encrypt_file(full, password=pw, shred_source=True)
+            access_log.record("DOUBLE_LOCK", os.path.basename(dest))
+            return {"ok": True, "filename": os.path.basename(dest), "mode": "password" if pw else "device"}
+        except Exception as e:
+            return {"ok": False, "message": f"FAILED: {str(e) or type(e).__name__}"}
+
+    @_safe_api
+    def decrypt_vault_file(self, rel_path, password=""):
+        """Verifies AES-256-GCM tag and decrypts a .ksenc file back inside V:\\."""
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, full = self._safe_vault_path(rel_path)
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        if not full or not os.path.isfile(full):
+            return {"ok": False, "message": "INVALID_FILE"}
+        try:
+            import crypto_envelope
+            import access_log
+            pw = str(password or "").strip() or None
+            dest = crypto_envelope.decrypt_file(full, password=pw, shred_encrypted=True)
+            access_log.record("DOUBLE_UNLOCK", os.path.basename(dest))
+            return {"ok": True, "filename": os.path.basename(dest)}
+        except ValueError as ve:
+            code_str = str(ve)
+            if code_str == "PASSWORD_REQUIRED":
+                return {"ok": False, "message": "PASSWORD_REQUIRED"}
+            if code_str == "TAMPERED_OR_WRONG_KEY":
+                return {"ok": False, "message": "FAILED: Wrong password or file was tampered with."}
+            return {"ok": False, "message": f"FAILED: {code_str}"}
+        except Exception as e:
+            return {"ok": False, "message": f"FAILED: {type(e).__name__}"}
+
+    @_safe_api
+    def harden_vault_host_now(self):
+        """One-click Super-Hide (+H +S +I) & strict NTFS ACL Lockdown on host vault container."""
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        import config
+        import vault_mount
+        import access_log
+        ok, msg = vault_mount.set_folder_cloak(config.CONFIG.host_dir, hide=True)
+        if ok:
+            config.save_persisted_config(stealth_cloak=True)
+            access_log.record("HARDEN_HOST", "ACL+HSI")
+        prot = vault_mount.check_host_protection(config.CONFIG.host_dir, config.CONFIG.vhdx_path)
+        return {"ok": ok, "message": msg, "host_protection": prot}
+
+    @_safe_api
+    def generate_secure_password(self, length=20, symbols=True):
+        import secrets
+        import string
+        try:
+            n = max(8, min(64, int(length)))
+        except (TypeError, ValueError):
+            n = 20
+        alphabet = string.ascii_letters + string.digits + ("!@#$%^&*-_=+?" if symbols else "")
+        parts = [
+            secrets.choice(string.ascii_uppercase),
+            secrets.choice(string.ascii_lowercase),
+            secrets.choice(string.digits),
+        ]
+        if symbols:
+            parts.append(secrets.choice("!@#$%^&*-_=+?"))
+        while len(parts) < n:
+            parts.append(secrets.choice(alphabet))
+        secrets.SystemRandom().shuffle(parts)
+        return {"ok": True, "password": "".join(parts[:n]), "length": n}
+
+    @_safe_api
+    def get_vault_notes(self):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, enc_path = self._safe_vault_path(".locker_notes.ksenc")
+        if not os.path.exists(root):
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        try:
+            import crypto_envelope
+            if enc_path and os.path.isfile(enc_path):
+                with open(enc_path, "rb") as f:
+                    pt, _, _ = crypto_envelope.decrypt_bytes(f.read())
+                return {"ok": True, "text": pt.decode("utf-8", errors="replace"), "encrypted": True}
+            return {"ok": True, "text": "", "encrypted": True}
+        except Exception as e:
+            return {"ok": False, "message": f"FAILED: {type(e).__name__}"}
+
+    @_safe_api
+    def save_vault_notes(self, text):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        root, enc_path = self._safe_vault_path(".locker_notes.ksenc")
+        if not os.path.exists(root) or not enc_path:
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        try:
+            import crypto_envelope
+            import ctypes
+            content = str(text or "")[:100_000].encode("utf-8")
+            blob = crypto_envelope.encrypt_bytes(content, orig_name="vault_notes.txt")
+            with open(enc_path, "wb") as f:
+                f.write(blob)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                ctypes.windll.kernel32.SetFileAttributesW(enc_path, 0x02 | 0x2000)
+            except Exception:
+                pass
+            return {"ok": True, "bytes": len(content), "encrypted": True}
+        except Exception as e:
+            return {"ok": False, "message": f"FAILED: {type(e).__name__}"}
+
+    @_safe_api
+    def export_access_log_csv(self):
+        if not self._authenticated_this_session:
+            return {"ok": False, "message": "NOT_AUTHENTICATED"}
+        import csv
+        import access_log
+        root, out_path = self._safe_vault_path(f"access_log_{time.strftime('%Y%m%d_%H%M%S')}.csv")
+        if not os.path.exists(root) or not out_path:
+            return {"ok": False, "message": "VOLUME_NOT_MOUNTED"}
+        try:
+            entries = access_log.read_entries()
+            with open(out_path, "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["timestamp", "method", "outcome"])
+                for e in entries:
+                    w.writerow([e.get("timestamp", ""), e.get("method", ""), e.get("outcome", "")])
+            return {"ok": True, "filename": os.path.basename(out_path), "rows": len(entries)}
+        except Exception as e:
+            return {"ok": False, "message": f"ERROR:{type(e).__name__}"}
+
     @_safe_api
     def quit_app(self):
         """Zeroes RAM, scrubs OS forensic traces, stops daemon, and exits cleanly."""
@@ -1011,7 +1519,9 @@ def _scan_for_recovery_keys():
         return _recovery_key_scan["found"]
     found = False
     try:
-        for path in sorted(glob.glob(r"E:\LockerDrive\*.txt"))[:20]:
+        import config
+        host_dir = config.CONFIG.host_dir
+        for path in sorted(glob.glob(os.path.join(host_dir, "*.txt")))[:20]:
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
                     if _RECOVERY_KEY_RE.search(f.read(8192)):
@@ -1088,6 +1598,9 @@ def _apply_capture_protection():
         pass
 
 
+_DLL_DIR_HANDLES = []
+
+
 def _harden_dll_search():
     try:
         import ctypes
@@ -1097,7 +1610,23 @@ def _harden_dll_search():
         flags = (LOAD_LIBRARY_SEARCH_SYSTEM32
                  | LOAD_LIBRARY_SEARCH_APPLICATION_DIR
                  | LOAD_LIBRARY_SEARCH_USER_DIRS)
-        return bool(ctypes.windll.kernel32.SetDefaultDllDirectories(flags))
+        ok = bool(ctypes.windll.kernel32.SetDefaultDllDirectories(flags))
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            mei = str(sys._MEIPASS)
+            for sub in (
+                mei,
+                os.path.join(mei, "clr_loader", "ffi", "dlls", "amd64"),
+                os.path.join(mei, "pythonnet", "runtime"),
+                os.path.join(mei, "webview", "lib"),
+                os.path.join(mei, "webview", "lib", "runtimes", "win-x64", "native"),
+                os.path.join(mei, "onnxruntime", "capi"),
+            ):
+                if os.path.isdir(sub):
+                    try:
+                        _DLL_DIR_HANDLES.append(os.add_dll_directory(sub))
+                    except OSError:
+                        pass
+        return ok
     except Exception:
         return False
 
@@ -1112,10 +1641,11 @@ def _start_session_watcher(api):
 
 def _start_hardware_sleep_watchdog(api):
     """Background daemon that detects (1) system sleep/hibernate time jumps (>12s
-    on a 2s tick) and (2) USB drive removal while unlocked, triggering immediate
-    auto-lock."""
+    on a 2s tick), (2) USB drive removal while unlocked, and (3) system-wide OS
+    inactivity exceeding auto_lock_minutes via Win32 GetLastInputInfo."""
     def _watch():
         import config
+        import native_core
         last_ts = time.time()
         while True:
             time.sleep(2.0)
@@ -1123,14 +1653,54 @@ def _start_hardware_sleep_watchdog(api):
             elapsed = now - last_ts
             last_ts = now
             try:
-                if elapsed > 12.0 and (api._authenticated_this_session or api._is_vault_mounted()):
+                active = api._authenticated_this_session or api._is_vault_mounted()
+                if elapsed > 12.0 and active:
                     api._on_hardware_or_sleep_event("SLEEP_WAKE")
                 elif api._authenticated_this_session and not os.path.exists(config.CONFIG.drive_root):
                     api._on_hardware_or_sleep_event("USB_REMOVED")
+                elif active and getattr(api, "_unlocked_at", 0.0) > 0:
+                    idle_limit_ms = max(60000, int(config.CONFIG.auto_lock_minutes) * 60 * 1000)
+                    os_idle_ms = native_core.get_idle_ms()
+                    unlocked_ms = (time.time() - api._unlocked_at) * 1000.0
+                    if os_idle_ms >= idle_limit_ms and unlocked_ms >= idle_limit_ms:
+                        api._on_hardware_or_sleep_event("IDLE_TIMEOUT")
             except Exception:
                 pass
 
     t = threading.Thread(target=_watch, daemon=True, name="LockerDriveHwWatchdog")
+    t.start()
+    return True
+
+
+def _start_global_panic_hotkey(api):
+    r"""Registers global Win32 hotkey Ctrl+Shift+Alt+L to instantly lock V:\,
+    scrub clipboard, and morph back to Kushal Studios Arcade from anywhere."""
+    def _loop():
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32 = ctypes.windll.user32
+            MOD_ALT, MOD_CONTROL, MOD_SHIFT = 0x0001, 0x0002, 0x0004
+            MOD_NOREPEAT = 0x4000
+            VK_L = 0x4C
+            WM_HOTKEY = 0x0312
+            HOTKEY_ID = 0x51A7
+            if not u32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_L):
+                return
+            msg = wintypes.MSG()
+            try:
+                while not api._hotkey_stop.is_set():
+                    if u32.PeekMessageW(ctypes.byref(msg), None, WM_HOTKEY, WM_HOTKEY, 1):
+                        if msg.wParam == HOTKEY_ID:
+                            api.launch_decoy_camouflage()
+                            break
+                    time.sleep(0.12)
+            finally:
+                u32.UnregisterHotKey(None, HOTKEY_ID)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_loop, daemon=True, name="LockerDrivePanicHotkey")
     t.start()
     return True
 
@@ -1149,8 +1719,9 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Kushal.LockerDrive.Vault.v16")
     except Exception:
         pass
+    from pathlib import Path
     index_path = _resolve_asset_path("ui", "index.html")
-    file_url = "file:///" + index_path.replace("\\", "/")
+    file_url = Path(index_path).resolve().as_uri()
     window = webview.create_window(
         "LockerDrive", url=file_url, js_api=api,
         width=460, height=700, resizable=False,
@@ -1161,6 +1732,7 @@ def main():
     window.events.shown += _apply_window_icon
     _start_session_watcher(api)
     _start_hardware_sleep_watchdog(api)
+    _start_global_panic_hotkey(api)
     try:
         webview.start()
     finally:
@@ -1168,6 +1740,7 @@ def main():
         # 1. Stop camera scan, 2. Lock & dismount V:\, 3. Scrub OS forensic traces,
         # 4. Zero sensitive RAM & trim working set, 5. Terminate UAC daemon (unless morphing to Decoy)
         try:
+            api._hotkey_stop.set()
             api._scan_abort.set()
             if api._authenticated_this_session or api._is_vault_mounted():
                 api.lock_vault()

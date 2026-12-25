@@ -10,13 +10,22 @@ automatically.
 import copy
 import json
 import os
+import sys
 import threading
 import time
 
-DATA_DIR = os.environ.get(
-    "KS_DATA_DIR",
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-)
+
+def _default_data_dir() -> str:
+    env_dir = os.environ.get("KS_DATA_DIR", "").strip()
+    if env_dir:
+        return env_dir
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+        return os.path.join(base, "KushalStudios")
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+DATA_DIR = _default_data_dir()
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 STATS_FILE = os.path.join(DATA_DIR, "stats.json")
@@ -68,6 +77,9 @@ def _read_json_cached(slot, path, fallback):
 def _write_json_cached(slot, path, data):
     with _lock:
         try:
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)

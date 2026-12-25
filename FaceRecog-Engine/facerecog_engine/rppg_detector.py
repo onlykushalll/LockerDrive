@@ -81,8 +81,8 @@ class CHROMrPPGDetector:
                 # whereas a frozen photo has ~0 and a flickering screen has unnatural spikes
                 if 1e-4 <= pulse_std <= 0.045 and r >= g * 0.85:
                     self._last_score = 0.78
-                elif pulse_std < 2e-5:
-                    self._last_score = 0.35
+                elif pulse_std < 2e-5 or pulse_std > 0.045:
+                    self._last_score = 0.35 if pulse_std < 2e-5 else 0.38
                 else:
                     self._last_score = 0.66
                 return self._last_score
@@ -98,7 +98,7 @@ class CHROMrPPGDetector:
             cardiac_power = float(np.sum(mag[cardiac_mask])) if np.any(cardiac_mask) else 0.0
             snr_ratio = cardiac_power / total_power
 
-            self._last_score = float(np.clip(0.55 + snr_ratio * 0.65, 0.35, 0.96))
+            self._last_score = float(np.clip(0.35 + snr_ratio * 0.85, 0.35, 0.96))
             return self._last_score
         except Exception:
             return self._last_score

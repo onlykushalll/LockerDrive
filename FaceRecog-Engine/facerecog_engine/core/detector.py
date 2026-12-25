@@ -155,6 +155,8 @@ class _PureOnnxBuffaloApp:
         return keep
 
     def _detect_scrfd(self, img: np.ndarray) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        if img is None or getattr(img, "size", 0) == 0 or img.shape[0] < 2 or img.shape[1] < 2:
+            return np.zeros((0, 5), dtype=np.float32), None
         in_w, in_h = self.det_size
         im_ratio = float(img.shape[0]) / float(img.shape[1])
         model_ratio = float(in_h) / float(in_w)
@@ -232,8 +234,16 @@ class _PureOnnxBuffaloApp:
             if kps is not None and len(kps) >= 5:
                 aimg = _align_face_112(img, kps)
             else:
-                x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox[:4]]
-                aimg = cv2.resize(img[y1:max(y1 + 2, y2), x1:max(x1 + 2, x2)], (112, 112))
+                h, w = img.shape[:2]
+                x1, y1, x2, y2 = [int(v) for v in face.bbox[:4]]
+                x1 = max(0, min(w - 2, x1))
+                y1 = max(0, min(h - 2, y1))
+                x2 = max(x1 + 2, min(w, x2))
+                y2 = max(y1 + 2, min(h, y2))
+                crop = img[y1:y2, x1:x2]
+                if crop.size == 0:
+                    return None
+                aimg = cv2.resize(crop, (112, 112))
             blob = cv2.dnn.blobFromImage(aimg, 1.0 / 127.5, (112, 112), (127.5, 127.5, 127.5), swapRB=True)
             feat = self.rec_sess.run(None, {self.rec_in_name: blob})[0].flatten().astype(np.float32)
             norm = float(np.linalg.norm(feat))

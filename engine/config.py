@@ -97,9 +97,9 @@ def load_persisted_config() -> VaultConfig:
                 mnt = str(data.get("mount_letter", CONFIG.mount_letter))
                 CONFIG.recompute_paths(drv, mnt)
                 if "size_gb" in data:
-                    CONFIG.size_gb = max(1, min(2048, int(data["size_gb"])))
+                    CONFIG.size_gb = max(1, min(1024, int(data["size_gb"])))
                 if "auto_lock_minutes" in data:
-                    CONFIG.auto_lock_minutes = max(1, min(120, int(data["auto_lock_minutes"])))
+                    CONFIG.auto_lock_minutes = max(1, min(1440, int(data["auto_lock_minutes"])))
                 if "stealth_cloak" in data:
                     CONFIG.stealth_cloak = bool(data["stealth_cloak"])
     except Exception:
@@ -153,9 +153,9 @@ def save_persisted_config(
     if drive_letter is not None or mount_letter is not None:
         CONFIG.recompute_paths(drive_letter or CONFIG.drive_root, mount_letter or CONFIG.mount_letter)
     if size_gb is not None:
-        CONFIG.size_gb = max(1, min(2048, int(size_gb)))
+        CONFIG.size_gb = max(1, min(1024, int(size_gb)))
     if auto_lock_minutes is not None:
-        CONFIG.auto_lock_minutes = max(1, min(120, int(auto_lock_minutes)))
+        CONFIG.auto_lock_minutes = max(1, min(1440, int(auto_lock_minutes)))
     if stealth_cloak is not None:
         CONFIG.stealth_cloak = bool(stealth_cloak)
 

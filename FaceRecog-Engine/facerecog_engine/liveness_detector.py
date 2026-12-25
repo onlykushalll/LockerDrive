@@ -222,17 +222,20 @@ class LivenessDetector:
 
         if onnx_score is not None:
             combined = (
-                onnx_score       * 0.10 +
-                lbp_score        * 0.13 +
-                specular_score   * 0.08 +
-                color_score      * 0.09 +
-                moire_score      * 0.10 +
-                temporal_score   * 0.10 +
-                boundary_score   * 0.09 +
-                depth_score      * 0.09 +
-                hist_score       * 0.08 +
-                replay_penalty   * 0.14
+                onnx_score       * 0.22 +
+                lbp_score        * 0.11 +
+                specular_score   * 0.07 +
+                color_score      * 0.08 +
+                moire_score      * 0.09 +
+                temporal_score   * 0.09 +
+                boundary_score   * 0.08 +
+                depth_score      * 0.08 +
+                hist_score       * 0.06 +
+                replay_penalty   * 0.12
             )
+            # Hard spoof veto when MiniFASNetV2 strongly detects a photo/screen attack
+            if onnx_score < 0.35:
+                combined = min(combined, float(onnx_score) * 0.90 + 0.15)
         else:
             combined = (
                 lbp_score        * 0.18 +
@@ -247,7 +250,7 @@ class LivenessDetector:
             )
 
         self._last_layer_breakdown = {
-            "onnx_minifas": round(float(onnx_score if onnx_score is not None else 0.75), 3),
+            "onnx_minifas": round(float(onnx_score), 3) if onnx_score is not None else 0.0,
             "midas_3d_depth": round(float(midas_score), 3),
             "chrom_rppg": round(float(rppg_score), 3),
             "gaze_attention": round(float(attention_score), 3),
@@ -260,7 +263,6 @@ class LivenessDetector:
             "landmark_3d": round(float(depth_score), 3),
             "dhash_replay": round(float(replay_penalty), 3),
         }
-        if self._Auto_False if hasattr(self, '_Auto_False') else False: pass
         if self._depth_liveness is not None and self._depth_liveness.available:
             if midas_score < 0.38:
                 combined = combined * 0.85 + midas_score * 0.15
@@ -281,7 +283,7 @@ class LivenessDetector:
         self._score_history.append(combined)
 
         if self._frame_index < self._MIN_FRAMES_FOR_PASS:
-            smoothed = min(float(np.mean(self._score_history)), 0.75)
+            smoothed = min(float(np.mean(self._score_history)), 0.68)
         elif len(self._score_history) < 12:
             window = list(self._score_history)
             smoothed = float(np.percentile(window, 45))
@@ -375,7 +377,7 @@ class LivenessDetector:
         else:
             corr_score = 0.3
         score = skin_score * 0.45 + chromatic_score * 0.30 + corr_score * 0.25
-        return float(np.clip(score, 0.55, 0.95))
+        return float(np.clip(score, 0.25, 0.95))
 
     def _moire_score(self, roi: np.ndarray) -> float:
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -555,7 +557,8 @@ class LivenessDetector:
             probs = exp_logits / exp_logits.sum()
             self._last_onnx_idx0 = float(probs[0])
             self._last_onnx_idx1 = float(probs[1]) if len(probs) > 1 else float("nan")
-            real_prob = float(max(probs[0], probs[1])) if len(probs) >= 2 else float(probs[0])
+            # Verified against antispoof_minifasv2.onnx (facenox MiniFASNetV2-SE): index 0 = Real, index 1 = Spoof
+            real_prob = float(probs[0])
             self._onnx_score_history.append(real_prob)
             if len(self._onnx_score_history) >= 3:
                 real_prob = float(np.median(self._onnx_score_history))

@@ -28,21 +28,37 @@ def secure_zero_buffer(buf: Any) -> None:
 
 
 def secure_shred_file(path: str) -> None:
-    """Overwrites a file on disk with random bytes + zeros, flushes to disk,
-    renames to a random name (to wipe directory entry metadata), and deletes it."""
+    """Overwrites a file on disk with CSPRNG bytes + zeros (Rust native_core when loaded),
+    flushes to disk, renames to a random name, and deletes it."""
     if not path or not os.path.isfile(path):
         return
+    try:
+        import native_core
+        if native_core.secure_shred_file(path, passes=2):
+            return
+    except Exception:
+        pass
     try:
         sz = os.path.getsize(path)
         with open(path, "ba+", buffering=0) as f:
             if sz > 0:
-                chunk = min(sz, 256 * 1024)
+                total = min(sz, 100 * 1024 * 1024)
+                blk = 1024 * 1024
                 f.seek(0)
-                f.write(secrets.token_bytes(chunk))
+                rem = total
+                while rem > 0:
+                    n = min(rem, blk)
+                    f.write(secrets.token_bytes(n))
+                    rem -= n
                 f.flush()
                 os.fsync(f.fileno())
                 f.seek(0)
-                f.write(b"\x00" * chunk)
+                zeros = b"\x00" * min(total, blk)
+                rem = total
+                while rem > 0:
+                    n = min(rem, blk)
+                    f.write(zeros if n == len(zeros) else b"\x00" * n)
+                    rem -= n
                 f.flush()
                 os.fsync(f.fileno())
         anon_path = os.path.join(os.path.dirname(path), f".0_{secrets.token_hex(6)}.tmp")
@@ -153,21 +169,35 @@ def offload_sensitive_ram(unload_ai_models: bool = False) -> dict[str, Any]:
     gc.collect()
     gc.collect()
 
-    # 5. Trim Windows Process Working Set so freed heap pages are purged from RAM
+    # 5. Trim Windows Process Working Set (via Rust native_core when available)
+    ws_before = -1.0
+    ws_after = -1.0
     trimmed = False
     try:
-        h_proc = ctypes.windll.kernel32.GetCurrentProcess()
+        import native_core
+        ws_before = native_core.get_working_set_mb()
+        trimmed = native_core.trim_working_set()
+        ws_after = native_core.get_working_set_mb()
+    except Exception:
         try:
-            ctypes.windll.psapi.EmptyWorkingSet(h_proc)
+            h_proc = ctypes.windll.kernel32.GetCurrentProcess()
+            try:
+                ctypes.windll.psapi.EmptyWorkingSet(h_proc)
+                trimmed = True
+            except Exception:
+                pass
+            ctypes.windll.kernel32.SetProcessWorkingSetSize(h_proc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
             trimmed = True
         except Exception:
             pass
-        ctypes.windll.kernel32.SetProcessWorkingSetSize(h_proc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
-        trimmed = True
-    except Exception:
-        pass
 
-    return {"ok": True, "zeroed_arrays": zeroed_arrays, "working_set_trimmed": trimmed}
+    return {
+        "ok": True,
+        "zeroed_arrays": zeroed_arrays,
+        "working_set_trimmed": trimmed,
+        "ws_before_mb": ws_before,
+        "ws_after_mb": ws_after,
+    }
 
 
 def deep_forensic_scrub(mount_letter: str = "V") -> dict[str, Any]:
@@ -183,18 +213,26 @@ def deep_forensic_scrub(mount_letter: str = "V") -> dict[str, Any]:
     removed_temps = 0
     cleaned_reg = 0
 
-    # 1. Wipe Clipboard
+    # 1. Wipe Clipboard (verified via Rust native_core)
+    clipboard_cleared = False
     try:
-        if ctypes.windll.user32.OpenClipboard(0):
-            ctypes.windll.user32.EmptyClipboard()
-            ctypes.windll.user32.CloseClipboard()
+        import native_core
+        clipboard_cleared = bool(native_core.clear_clipboard())
     except Exception:
-        pass
+        try:
+            if ctypes.windll.user32.OpenClipboard(0):
+                ctypes.windll.user32.EmptyClipboard()
+                ctypes.windll.user32.CloseClipboard()
+                clipboard_cleared = True
+        except Exception:
+            pass
 
     # 2. Shred Windows Recent .lnk files pointing to V:\ or LockerDrive
     try:
-        mnt_ascii = f"{letter}:\\".encode("ascii", errors="ignore")
-        mnt_utf16 = f"{letter}:\\".encode("utf-16le", errors="ignore")
+        mnt_ascii = f"{letter}:\\".lower().encode("ascii", errors="ignore")
+        mnt_utf16 = f"{letter}:\\".lower().encode("utf-16le", errors="ignore")
+        name_ascii = b"lockerdrive"
+        name_utf16 = "lockerdrive".encode("utf-16le")
         recent_dir = os.path.join(
             os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
             "Microsoft", "Windows", "Recent"
@@ -206,8 +244,13 @@ def deep_forensic_scrub(mount_letter: str = "V") -> dict[str, Any]:
                 fp = os.path.join(recent_dir, fn)
                 try:
                     with open(fp, "rb") as f:
-                        data = f.read(16384)
-                    if mnt_ascii in data or mnt_utf16 in data or b"LockerDrive" in data or b"lockerdrive" in data:
+                        data_low = f.read(16384).lower()
+                    if (
+                        mnt_ascii in data_low
+                        or mnt_utf16 in data_low
+                        or name_ascii in data_low
+                        or name_utf16 in data_low
+                    ):
                         secure_shred_file(fp)
                         removed_lnks += 1
                 except Exception:
@@ -258,9 +301,36 @@ def deep_forensic_scrub(mount_letter: str = "V") -> dict[str, Any]:
     except Exception:
         pass
 
+    # 5. Purge Jump List entries referencing V:\ or lockerdrive
+    removed_jumplists = 0
+    try:
+        jl_dir = os.path.join(
+            os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
+            "Microsoft", "Windows", "Recent", "AutomaticDestinations",
+        )
+        if os.path.isdir(jl_dir):
+            mnt_b = f"{letter}:\\".lower().encode("ascii", errors="ignore")
+            mnt_u = f"{letter}:\\".lower().encode("utf-16le", errors="ignore")
+            for fn in os.listdir(jl_dir):
+                if not fn.lower().endswith(".automaticdestinations-ms"):
+                    continue
+                fp = os.path.join(jl_dir, fn)
+                try:
+                    with open(fp, "rb") as f:
+                        blob = f.read(262144).lower()
+                    if mnt_b in blob or mnt_u in blob or b"lockerdrive" in blob:
+                        secure_shred_file(fp)
+                        removed_jumplists += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
     return {
         "ok": True,
+        "clipboard_cleared": clipboard_cleared,
         "removed_lnks": removed_lnks,
         "removed_temps": removed_temps,
         "cleaned_registry_mrus": cleaned_reg,
+        "removed_jumplists": removed_jumplists,
     }
