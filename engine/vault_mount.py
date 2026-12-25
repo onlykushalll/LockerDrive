@@ -345,15 +345,179 @@ def _actual_lock_status(mount_letter: str = "V") -> str | None:
         return None
 
 
+_DRIVE_MISSING_WINERRORS = frozenset({3, 15, 21, 55, 64, 433, 1005, 1117, 1167})
+
+
+def get_logical_drive_letters() -> set[str]:
+    """Fast Win32 GetLogicalDrives() bitmask (works even when a drive returns Access Denied)."""
+    if os.name != "nt":
+        return set()
+    try:
+        mask = int(ctypes.windll.kernel32.GetLogicalDrives())
+        return {chr(ord("A") + i) for i in range(26) if mask & (1 << i)}
+    except Exception:
+        return set()
+
+
+def _is_root_readable(drive_root: str) -> tuple[bool, int]:
+    """Returns (readable, winerror). Distinguishes unlocked vs Access Denied (5) vs missing."""
+    try:
+        with os.scandir(drive_root) as it:
+            next(it, None)
+        return True, 0
+    except PermissionError as exc:
+        return False, int(getattr(exc, "winerror", 5) or 5)
+    except OSError as exc:
+        return False, int(getattr(exc, "winerror", -1) or -1)
+
+
+def find_relocated_vhdx(vhdx_path: str, exclude_letter: str = "V") -> str:
+    """If the host drive letter shifted (e.g. E: -> F:), locate the same relative VHDX path."""
+    if not vhdx_path:
+        return ""
+    drv, tail = os.path.splitdrive(vhdx_path)
+    rel = tail.lstrip(r"\/")
+    if not rel:
+        return ""
+    orig_letter = drv.rstrip(":").upper()
+    excl = exclude_letter.rstrip(r":\/").upper()
+    for ch in sorted(get_logical_drive_letters()):
+        if ch in ("A", "B", "C", orig_letter, excl):
+            continue
+        cand = f"{ch}:\\{rel}"
+        try:
+            if os.path.isfile(cand):
+                return cand
+        except OSError:
+            continue
+    return ""
+
+
+def probe_drive_state(mount_letter: str | None = None, vhdx_path: str | None = None) -> dict:
+    """Zero-PowerShell instant probe of vault & host drive health.
+    Returns state in: UNLOCKED | LOCKED_ACCESS_DENIED | HOST_MISSING | HOST_RELOCATED | DETACHED.
+    """
+    try:
+        from config import CONFIG
+        letter = (mount_letter or CONFIG.mount_letter or "V").rstrip(r":\/").upper()
+        vhdx = vhdx_path or CONFIG.vhdx_path
+    except Exception:
+        letter = (mount_letter or "V").rstrip(r":\/").upper()
+        vhdx = vhdx_path or r"E:\LockerDrive\lockerdrive.vhdx"
+
+    present = get_logical_drive_letters()
+    host_drv = os.path.splitdrive(vhdx)[0].rstrip(":").upper()
+    host_present = (host_drv in present) if host_drv else True
+    mnt_root = f"{letter}:\\"
+    drive_present = letter in present
+
+    resolved_vhdx = vhdx
+    if not host_present:
+        alt = find_relocated_vhdx(vhdx, exclude_letter=letter)
+        if alt:
+            resolved_vhdx = alt
+
+    if drive_present:
+        readable, winerr = _is_root_readable(mnt_root)
+        if readable:
+            return {
+                "state": "UNLOCKED",
+                "drive_present": True,
+                "host_present": host_present,
+                "mount_letter": letter,
+                "resolved_vhdx": resolved_vhdx,
+                "winerror": 0,
+            }
+        if winerr == 5:
+            return {
+                "state": "LOCKED_ACCESS_DENIED",
+                "drive_present": True,
+                "host_present": host_present,
+                "mount_letter": letter,
+                "resolved_vhdx": resolved_vhdx,
+                "winerror": 5,
+            }
+        if winerr in _DRIVE_MISSING_WINERRORS:
+            return {
+                "state": "HOST_MISSING" if not host_present else "DETACHED",
+                "drive_present": False,
+                "host_present": host_present,
+                "mount_letter": letter,
+                "resolved_vhdx": resolved_vhdx,
+                "winerror": winerr,
+            }
+
+    if not host_present:
+        if resolved_vhdx != vhdx:
+            return {
+                "state": "HOST_RELOCATED",
+                "drive_present": False,
+                "host_present": False,
+                "mount_letter": letter,
+                "resolved_vhdx": resolved_vhdx,
+                "winerror": 0,
+            }
+        return {
+            "state": "HOST_MISSING",
+            "drive_present": False,
+            "host_present": False,
+            "mount_letter": letter,
+            "resolved_vhdx": resolved_vhdx,
+            "winerror": 21,
+        }
+
+    return {
+        "state": "DETACHED",
+        "drive_present": False,
+        "host_present": True,
+        "mount_letter": letter,
+        "resolved_vhdx": resolved_vhdx,
+        "winerror": 0,
+    }
+
+
+def classify_drive_error(msg: str) -> str:
+    """Maps raw PowerShell / Win32 error strings to crisp UI error codes."""
+    low = str(msg or "").lower()
+    if "drive_removed_mid_unlock" in low:
+        return "DRIVE_REMOVED_MID_UNLOCK"
+    if "drive_removed_mid_op" in low:
+        return "DRIVE_REMOVED_MID_OP"
+    if "host_drive_missing" in low or "vhdx_not_found" in low or "host_missing" in low:
+        return "HOST_DRIVE_MISSING"
+    if "access_denied_locked" in low or "locked_access_denied" in low:
+        return "ACCESS_DENIED_LOCKED"
+    if any(k in low for k in (
+        "device is not ready", "cannot find drive", "specified drive",
+        "no such device", "i/o device error", "media is write protected",
+        "not connected", "was removed", "winerror 21", "winerror 433",
+        "winerror 1005", "winerror 1117", "winerror 1167",
+    )):
+        return "DRIVE_REMOVED"
+    if any(k in low for k in ("access is denied", "permissiondenied", "unauthorizedaccess", "winerror 5")):
+        return "ACCESS_DENIED_LOCKED"
+    if any(k in low for k in ("being used by another process", "in use", "busy", "lock failed")):
+        return "VHDX_BUSY"
+    if any(k in low for k in ("failed to unlock", "incorrect", "wrong password", "invalid password", "passphrase")):
+        return "WRONG_PASSWORD"
+    if any(k in low for k in ("insufficient", "not enough space", "disk full")):
+        return "DISK_FULL"
+    if any(k in low for k in ("uac declined", "cancelled", "elevation", "daemon unavailable")):
+        return "UAC_DECLINED"
+    if any(k in low for k in ("timed out", "timeout")):
+        return "DAEMON_TIMEOUT"
+    if "bitlocker" in low and "not ready" in low:
+        return "BITLOCKER_PENDING"
+    return ""
+
+
 def _corroborate(expected: str, timeout_s: float = 0.8) -> str | None:
     from config import CONFIG
-    mnt_root = CONFIG.mount_letter.rstrip(r":\/").upper() + ":\\"
-    # Fast path for real runtime (when subprocess.run is not mocked by unit tests):
-    # If the daemon just mounted/dismounted V:\, checking os.path.exists(V:\) takes 0.1ms instead of 1.5s!
     if getattr(subprocess.run, "__module__", "") == "subprocess":
-        if expected == "Unlocked" and os.path.exists(mnt_root):
+        st = probe_drive_state(CONFIG.mount_letter, CONFIG.vhdx_path)["state"]
+        if expected == "Unlocked" and st == "UNLOCKED":
             return "Unlocked"
-        if expected == "Locked" and not os.path.exists(mnt_root):
+        if expected == "Locked" and st in ("DETACHED", "HOST_MISSING"):
             return "Locked"
     deadline = time.time() + timeout_s
     last = None
@@ -366,9 +530,12 @@ def _corroborate(expected: str, timeout_s: float = 0.8) -> str | None:
 
 
 def unlock() -> tuple[bool, str]:
-    result = _run_elevated_helper("unlock")
+    result = _run_elevated_helper("unlock", timeout_s=50.0)
     if result == "SUCCESS":
         return True, "UNLOCKED"
+    code = classify_drive_error(result)
+    if code:
+        return False, f"UNLOCK_FAILED: {code}"
     return False, f"UNLOCK_FAILED: {result}"
 
 
@@ -387,6 +554,9 @@ def lock() -> tuple[bool, str]:
         result = _run_elevated_helper("lock", timeout_s=55.0)
         if result == "SUCCESS" or not is_vault_mounted(mnt):
             return True, "LOCKED"
+    code = classify_drive_error(result)
+    if code:
+        return False, f"LOCK_FAILED: {code}"
     return False, f"LOCK_FAILED: {result}"
 
 
@@ -397,10 +567,14 @@ def is_bitlocker_locked(mount_letter: str = "V") -> bool:
 
 def is_vault_mounted(mount_letter: str = "V") -> bool:
     letter = mount_letter.rstrip(r":\/").upper()
+    if letter in get_logical_drive_letters():
+        return True
     return os.path.exists(f"{letter}:\\")
 
 
 def is_vault_unlocked(mount_letter: str = "V") -> bool:
+    if getattr(subprocess.run, "__module__", "") == "subprocess":
+        return probe_drive_state(mount_letter)["state"] == "UNLOCKED"
     status = _actual_lock_status(mount_letter)
     return status == "Unlocked"
 

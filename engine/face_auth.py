@@ -758,33 +758,50 @@ def _open_camera():
         if 0.0 <= since_rel < 0.40:
             time.sleep(0.40 - since_rel)
 
-        for idx, backend in enumerate((None, cv2.CAP_DSHOW)):
-            cap = None
-            try:
-                if idx > 0:
-                    time.sleep(0.35)
-                cap = cv2.VideoCapture(0) if backend is None else cv2.VideoCapture(0, backend)
-                if cap is not None and cap.isOpened():
-                    got_valid = False
-                    # Poll up to 25 times (40ms apart = 1.0s max) for first valid frame
-                    for _ in range(25):
-                        ok, test_frame = cap.read()
-                        if ok and test_frame is not None and getattr(test_frame, "size", 0) > 0:
-                            got_valid = True
-                            return cap
-                        time.sleep(0.04)
-            except Exception:
-                pass
-            if cap is not None:
+        backends = [None, getattr(cv2, "CAP_DSHOW", None), getattr(cv2, "CAP_MSMF", None)]
+        seen_backends = []
+        for b in backends:
+            if b not in seen_backends:
+                seen_backends.append(b)
+        attempts = 0
+        for cam_index in (0, 1, 2):
+            for backend in seen_backends:
+                cap = None
                 try:
-                    cap.release()
+                    if attempts > 0:
+                        time.sleep(0.20)
+                    attempts += 1
+                    cap = cv2.VideoCapture(cam_index) if backend is None else cv2.VideoCapture(cam_index, backend)
+                    if cap is not None and cap.isOpened():
+                        for _ in range(20):
+                            ok, test_frame = cap.read()
+                            if ok and test_frame is not None and getattr(test_frame, "size", 0) > 0:
+                                got_valid = True
+                                return cap
+                            time.sleep(0.04)
                 except Exception:
                     pass
-                _LAST_CAMERA_RELEASE_TS = time.monotonic()
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    _LAST_CAMERA_RELEASE_TS = time.monotonic()
 
-        time.sleep(0.30)
-        got_valid = False
+        time.sleep(0.20)
         return cv2.VideoCapture(0)
+
+
+def _is_frame_dark_or_covered(frame: Any) -> bool:
+    """Fast check for covered privacy shutter / pitch-black webcam feed."""
+    try:
+        import numpy as np
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return False
+        sample = frame[::8, ::8]
+        return float(np.mean(sample)) < 3.5 and float(np.std(sample)) < 2.2
+    except Exception:
+        return False
 
 
 def _encode_enroll_preview(frame: Any, primary_face: Any) -> Tuple[str, List[List[float]]]:
@@ -886,6 +903,10 @@ def enroll(abort_check=None, progress_callback=None) -> tuple[bool, str]:
 
         deadline = time.monotonic() + ENROLL_TIMEOUT_S
         bucket_started_at = time.monotonic()
+        consec_read_fails = 0
+        reconnect_used = False
+        consec_dark = 0
+        saw_usable_frame = False
 
         while len(collected) < ENROLL_FRAMES_NEEDED and time.monotonic() < deadline:
             if abort_check is not None and abort_check():
@@ -896,9 +917,40 @@ def enroll(abort_check=None, progress_callback=None) -> tuple[bool, str]:
                 return False, "ABORTED"
 
             ok, frame = cap.read()
-            if not ok or frame is None:
+            if not ok or frame is None or getattr(frame, "size", 0) == 0:
+                consec_read_fails += 1
+                if consec_read_fails >= 20:
+                    if not reconnect_used:
+                        reconnect_used = True
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        cap = _open_camera()
+                        consec_read_fails = 0
+                        if cap is not None and cap.isOpened():
+                            continue
+                    _update_enroll_telemetry(
+                        active=False, done=True, phase="FAILED",
+                        hint="Camera disconnected",
+                    )
+                    return False, "CAMERA_DISCONNECTED"
                 time.sleep(0.03)
                 continue
+            consec_read_fails = 0
+            if _is_frame_dark_or_covered(frame):
+                consec_dark += 1
+                if consec_dark >= 30:
+                    _update_enroll_telemetry(hint="Camera covered or too dark — check privacy shutter")
+                if consec_dark >= 90 and not saw_usable_frame:
+                    _update_enroll_telemetry(
+                        active=False, done=True, phase="FAILED",
+                        hint="Camera frame is black",
+                    )
+                    return False, "CAMERA_COVERED_OR_DARK"
+            else:
+                consec_dark = 0
+                saw_usable_frame = True
 
             try:
                 result = engine.process_frame(frame=frame, liveness_mode="full")  # 12-layer mode (fallback: liveness_mode="fast")
@@ -1193,13 +1245,38 @@ def verify(progress_callback=None, abort_check=None) -> tuple[bool, str]:
             return False, "CAMERA_UNAVAILABLE"
 
         deadline = time.monotonic() + VERIFY_TIMEOUT_S
+        consec_read_fails = 0
+        reconnect_used = False
+        consec_dark = 0
+        saw_usable_frame = False
         while time.monotonic() < deadline:
             if abort_check is not None and abort_check():
                 return False, "ABORTED"
             ok, frame = cap.read()
-            if not ok or frame is None:
+            if not ok or frame is None or getattr(frame, "size", 0) == 0:
+                consec_read_fails += 1
+                if consec_read_fails >= 20:
+                    if not reconnect_used:
+                        reconnect_used = True
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        cap = _open_camera()
+                        consec_read_fails = 0
+                        if cap is not None and cap.isOpened():
+                            continue
+                    return False, "CAMERA_DISCONNECTED"
                 time.sleep(0.03)
                 continue
+            consec_read_fails = 0
+            if _is_frame_dark_or_covered(frame):
+                consec_dark += 1
+                if consec_dark >= 90 and not saw_usable_frame:
+                    return False, "CAMERA_COVERED_OR_DARK"
+            else:
+                consec_dark = 0
+                saw_usable_frame = True
             result = engine.process_frame(frame=frame, liveness_mode="full")
             layer_bd = {}
             try:

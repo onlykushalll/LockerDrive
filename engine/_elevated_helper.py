@@ -60,78 +60,166 @@ def _run_ps(script: str, stdin_data: str | None = None, timeout: int = 35) -> st
     return r.stdout.strip() or r.stderr.strip()
 
 
+def _resolve_vhdx_path(vhdx_path: str, exclude_letter: str = "V") -> str:
+    """Finds the VHDX even if a removable/external drive shifted letters (e.g. E: -> F:)."""
+    if vhdx_path and os.path.isfile(vhdx_path):
+        return vhdx_path
+    try:
+        import vault_mount
+        alt = vault_mount.find_relocated_vhdx(vhdx_path, exclude_letter=exclude_letter)
+        if alt:
+            return alt
+    except Exception:
+        pass
+    return vhdx_path
+
+
+def _reapply_vhdx_lockdown(vhdx_q: str, host_dir_q: str, cloak: bool = True) -> None:
+    if not cloak or not vhdx_q:
+        return
+    script = (
+        f"if (Test-Path -LiteralPath '{vhdx_q}') {{ "
+        f"  try {{ attrib.exe -h -s '{host_dir_q}\\*.txt' }} catch {{}}; "
+        f"  try {{ attrib.exe -h -s '{host_dir_q}\\*.pkl' }} catch {{}}; "
+        f"  try {{ attrib.exe +h +s +i '{host_dir_q}' }} catch {{}}; "
+        f"  try {{ attrib.exe +h +s +i '{vhdx_q}' }} catch {{}}; "
+        f"  try {{ icacls.exe '{vhdx_q}' /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null }} catch {{}} "
+        f"}}"
+    )
+    _run_ps(script)
+
+
 def do_unlock(vhdx_path: str | None = None, drive_letter: str | None = None, open_explorer_window: bool = True) -> str:
-    vhdx = vhdx_path or VHDX_PATH
+    raw_vhdx = vhdx_path or VHDX_PATH
     letter = (drive_letter or DRIVE_LETTER).rstrip(r":\/").upper()
+    vhdx = _resolve_vhdx_path(raw_vhdx, exclude_letter=letter)
+    host_root = os.path.splitdrive(os.path.abspath(vhdx))[0] + "\\"
+    if not host_root or not os.path.exists(host_root) or not os.path.isfile(vhdx):
+        return "FAILED: HOST_DRIVE_MISSING"
+
     password = vault_secret.load_secret()
     if password is None:
         return "FAILED: NO_SECRET_REGISTERED"
-    # ASCII-only transport: base64 survives any codepage and any newline
-    # convention, and never puts the plaintext in a command line.
     b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
     vhdx_q = _ps_quote(vhdx)
+    host_root_q = _ps_quote(host_root)
+    host_dir_q = _ps_quote(os.path.dirname(vhdx))
     script = (
-        "$ErrorActionPreference = 'Stop'; try { "
-        f"try {{ attrib.exe -h -s '{vhdx_q}' }} catch {{}}; "
-        f"$img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue; "
-        f"if (-not $img -or -not $img.Attached) {{ Mount-DiskImage -ImagePath '{vhdx_q}' | Out-Null; $img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue }}; "
-        f"if ($img -and $null -ne $img.Number) {{ "
-        f"  $part = Get-Partition -DiskNumber $img.Number -ErrorAction SilentlyContinue | Where-Object {{ $_.Type -ne 'Reserved' -and $_.Size -gt 10MB }} | Select-Object -First 1; "
-        f"  if ($part -and $part.DriveLetter -ne '{letter}') {{ Set-Partition -DiskNumber $img.Number -PartitionNumber $part.PartitionNumber -NewDriveLetter '{letter}' -ErrorAction SilentlyContinue }} "
-        f"}}; "
-        "$b64 = [Console]::In.ReadLine(); "
-        "$plain = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)); "
-        "$sec = ConvertTo-SecureString -AsPlainText -Force -String $plain; "
-        f"for ($w = 0; $w -lt 60; $w++) {{ "
-        f"  $bl = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
-        f"  if ($bl) {{ break }}; "
-        f"  Start-Sleep -Milliseconds 100 "
-        f"}}; "
-        f"$bl = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
-        f"if ($bl -and $bl.LockStatus -eq 'Unlocked') {{ Write-Output 'SUCCESS' }} "
-        f"else {{ Unlock-BitLocker -MountPoint '{letter}:' -Password $sec | Out-Null; Write-Output 'SUCCESS' }}; "
-        f"for ($k = 0; $k -lt 30; $k++) {{ "
-        f"  if (Test-Path '{letter}:\\') {{ break }}; "
-        f"  Start-Sleep -Milliseconds 40 "
-        f"}} "
-        "} catch { Write-Output \"FAILED: $_\" } "
+        "$ErrorActionPreference = 'Stop'; "
+        "$plain = $null; $sec = $null; $b64 = [Console]::In.ReadLine(); "
+        "try { "
+        f"  if (-not (Test-Path -LiteralPath '{host_root_q}') -or -not (Test-Path -LiteralPath '{vhdx_q}')) {{ Write-Output 'FAILED: HOST_DRIVE_MISSING'; exit }}; "
+        f"  try {{ attrib.exe -h -s '{vhdx_q}' }} catch {{}}; "
+        f"  try {{ icacls.exe '{vhdx_q}' /reset | Out-Null }} catch {{}}; "
+        f"  $img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue; "
+        f"  if (-not $img -or -not $img.Attached) {{ "
+        f"    try {{ Mount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction Stop | Out-Null }} "
+        f"    catch {{ "
+        f"      if (-not (Test-Path -LiteralPath '{host_root_q}')) {{ Write-Output 'FAILED: DRIVE_REMOVED_MID_UNLOCK'; exit }}; "
+        f"      Start-Sleep -Milliseconds 350; "
+        f"      Mount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction Stop | Out-Null "
+        f"    }}; "
+        f"    $img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue "
+        f"  }}; "
+        f"  if ($img -and $null -ne $img.Number) {{ "
+        f"    $part = Get-Partition -DiskNumber $img.Number -ErrorAction SilentlyContinue | Where-Object {{ $_.Type -ne 'Reserved' -and $_.Size -gt 10MB }} | Select-Object -First 1; "
+        f"    if ($part -and $part.DriveLetter -ne '{letter}') {{ Set-Partition -DiskNumber $img.Number -PartitionNumber $part.PartitionNumber -NewDriveLetter '{letter}' -ErrorAction SilentlyContinue }} "
+        f"  }}; "
+        "  $plain = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)); "
+        "  $sec = ConvertTo-SecureString -AsPlainText -Force -String $plain; "
+        f"  $bl = $null; "
+        f"  for ($w = 0; $w -lt 80; $w++) {{ "
+        f"    if (-not (Test-Path -LiteralPath '{host_root_q}')) {{ Write-Output 'FAILED: DRIVE_REMOVED_MID_UNLOCK'; exit }}; "
+        f"    $bl = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
+        f"    if ($bl) {{ break }}; "
+        f"    Start-Sleep -Milliseconds 100 "
+        f"  }}; "
+        f"  if (-not $bl) {{ "
+        f"    Dismount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue | Out-Null; "
+        f"    Write-Output 'FAILED: BITLOCKER_NOT_READY'; exit "
+        f"  }}; "
+        f"  if ($bl.LockStatus -ne 'Unlocked') {{ "
+        f"    Unlock-BitLocker -MountPoint '{letter}:' -Password $sec -ErrorAction Stop | Out-Null "
+        f"  }}; "
+        f"  $okAccess = $false; "
+        f"  for ($k = 0; $k -lt 40; $k++) {{ "
+        f"    if (-not (Test-Path -LiteralPath '{host_root_q}')) {{ Write-Output 'FAILED: DRIVE_REMOVED_MID_UNLOCK'; exit }}; "
+        f"    try {{ "
+        f"      $null = [IO.Directory]::GetFileSystemEntries('{letter}:\\'); "
+        f"      $okAccess = $true; break "
+        f"    }} catch {{ Start-Sleep -Milliseconds 120 }} "
+        f"  }}; "
+        f"  if (-not $okAccess) {{ Write-Output 'FAILED: ACCESS_DENIED_LOCKED'; exit }}; "
+        f"  Write-Output 'SUCCESS' "
+        "} catch { "
+        f"  if (-not (Test-Path -LiteralPath '{host_root_q}')) {{ Write-Output 'FAILED: DRIVE_REMOVED_MID_UNLOCK' }} "
+        "  else { Write-Output \"FAILED: $_\" } "
+        "} "
         "finally { $plain = $null; $b64 = $null; if ($sec) { $sec.Dispose(); $sec = $null } }"
     )
-    output = _run_ps(script, stdin_data=b64 + "\n")
+    output = _run_ps(script, stdin_data=b64 + "\n", timeout=45)
     if not output.endswith("SUCCESS"):
-        _run_ps(f"Dismount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue")
+        _run_ps(
+            f"try {{ Lock-BitLocker -MountPoint '{letter}:' -ForceDismount -ErrorAction SilentlyContinue | Out-Null }} catch {{}}; "
+            f"try {{ Dismount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue | Out-Null }} catch {{}}"
+        )
+        _reapply_vhdx_lockdown(vhdx_q, host_dir_q, cloak=True)
         return output
     if open_explorer_window:
-        subprocess.Popen(["explorer.exe", f"{letter}:\\"])
+        try:
+            with os.scandir(f"{letter}:\\") as it:
+                next(it, None)
+            subprocess.Popen(["explorer.exe", f"{letter}:\\"])
+        except OSError:
+            pass
     return "SUCCESS"
 
 
 def do_lock(vhdx_path: str | None = None, drive_letter: str | None = None, cloak: bool = True) -> str:
-    vhdx = vhdx_path or VHDX_PATH
+    raw_vhdx = vhdx_path or VHDX_PATH
     letter = (drive_letter or DRIVE_LETTER).rstrip(r":\/").upper()
+    vhdx = _resolve_vhdx_path(raw_vhdx, exclude_letter=letter)
     vhdx_q = _ps_quote(vhdx)
-    host_dir_q = _ps_quote(os.path.dirname(vhdx))
+    host_dir = os.path.dirname(vhdx)
+    host_dir_q = _ps_quote(host_dir)
     cloak_cmd = (
-        f"try {{ attrib.exe -h -s '{host_dir_q}\\*.txt'; attrib.exe -h -s '{host_dir_q}\\*.pkl'; "
-        f"attrib.exe +h +s +i '{host_dir_q}'; attrib.exe +h +s +i '{vhdx_q}'; "
-        f"icacls.exe '{vhdx_q}' /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null }} catch {{}}; "
+        f"if (Test-Path -LiteralPath '{vhdx_q}') {{ "
+        f"  try {{ attrib.exe -h -s '{host_dir_q}\\*.txt' }} catch {{}}; "
+        f"  try {{ attrib.exe -h -s '{host_dir_q}\\*.pkl' }} catch {{}}; "
+        f"  try {{ attrib.exe +h +s +i '{host_dir_q}' }} catch {{}}; "
+        f"  try {{ attrib.exe +h +s +i '{vhdx_q}' }} catch {{}}; "
+        f"  try {{ icacls.exe '{vhdx_q}' /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null }} catch {{}} "
+        f"}}; "
         if (cloak and host_dir_q) else ""
     )
-    # Single combined PowerShell execution (avoids spawning 4 separate powershell.exe processes!)
+    # Never rely on Test-Path 'V:\' alone (throws Access Denied when BitLocker is mounted & Locked!).
     combined_script = (
         "$ErrorActionPreference = 'Stop'; "
-        f"if (Test-Path '{letter}:\\') {{ "
+        "$lockedOk = $true; "
+        f"for ($attempt = 0; $attempt -lt 2; $attempt++) {{ "
         f"  $bl = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
         f"  if ($bl -and $bl.LockStatus -ne 'Locked') {{ "
-        f"    try {{ Lock-BitLocker -MountPoint '{letter}:' -ForceDismount | Out-Null }} catch {{ Write-Output 'FAILED: $_'; exit }} "
-        f"  }} "
+        f"    try {{ Lock-BitLocker -MountPoint '{letter}:' -ForceDismount -ErrorAction Stop | Out-Null; $lockedOk = $true }} "
+        f"    catch {{ "
+        f"      if ($attempt -eq 0) {{ Start-Sleep -Milliseconds 500; $lockedOk = $false }} "
+        f"      else {{ "
+        f"        $bl2 = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
+        f"        if (-not $bl2 -or $bl2.LockStatus -eq 'Locked') {{ $lockedOk = $true }} "
+        f"        else {{ Write-Output \"FAILED: $_\"; exit }} "
+        f"      }} "
+        f"    }} "
+        f"  }} else {{ $lockedOk = $true }}; "
+        f"  try {{ "
+        f"    $img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue; "
+        f"    if ($img -and $img.Attached) {{ Dismount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue | Out-Null }} "
+        f"  }} catch {{}}; "
+        f"  if ($lockedOk) {{ break }} "
         f"}}; "
-        f"try {{ Dismount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue | Out-Null }} catch {{}}; "
-        f"try {{ attrib.exe +h +s '{vhdx_q}' }} catch {{}}; "
+        f"if (Test-Path -LiteralPath '{vhdx_q}') {{ try {{ attrib.exe +h +s '{vhdx_q}' }} catch {{}} }}; "
         f"{cloak_cmd}"
         "Write-Output 'SUCCESS'"
     )
-    lock_result = _run_ps(combined_script)
+    lock_result = _run_ps(combined_script, timeout=45)
     return "SUCCESS" if lock_result.endswith("SUCCESS") else lock_result
 
 
@@ -254,10 +342,10 @@ def do_expand_volume(vhdx_path: str, new_size_gb: int, drive_letter: str) -> str
 
     def _restore_cloak() -> None:
         if was_cloaked and host_dir:
-            _run_ps(f"try {{ attrib.exe +h +s '{host_dir_q}' }} catch {{}}")
+            _reapply_vhdx_lockdown(vhdx_q, host_dir_q, cloak=True)
 
-    # 1. Remove Hidden/System/ReadOnly attributes so diskpart can open the VHDX for writing
-    _run_ps(f"try {{ attrib.exe -h -s -r '{host_dir_q}'; attrib.exe -h -s -r '{vhdx_q}' }} catch {{}}")
+    # 1. Remove Hidden/System/ReadOnly & ACL lockdown so diskpart can open the VHDX for writing
+    _run_ps(f"try {{ attrib.exe -h -s -r '{host_dir_q}'; attrib.exe -h -s -r '{vhdx_q}'; icacls.exe '{vhdx_q}' /reset | Out-Null }} catch {{}}")
 
     # 2. Lock and dismount the VHDX (wait up to 5s for slower USB drives)
     _run_ps(
