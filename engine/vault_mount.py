@@ -529,8 +529,39 @@ def _corroborate(expected: str, timeout_s: float = 0.8) -> str | None:
     return last
 
 
-def unlock() -> tuple[bool, str]:
-    result = _run_elevated_helper("unlock", timeout_s=50.0)
+def get_current_user_sid() -> str:
+    """Returns the current interactive user's SID string (e.g. S-1-5-21-...)."""
+    if os.name != "nt":
+        return ""
+    try:
+        import win32api
+        import win32security
+        tok = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32security.TOKEN_QUERY)
+        try:
+            sid, _ = win32security.GetTokenInformation(tok, win32security.TokenUser)
+            return str(win32security.ConvertSidToStringSid(sid))
+        finally:
+            win32api.CloseHandle(tok)
+    except Exception:
+        return ""
+
+
+def repair_root_access(drive_letter: str | None = None, user_sid: str | None = None) -> tuple[bool, str]:
+    """Asks the elevated daemon to inspect & repair root NTFS ACL on the unlocked volume."""
+    sid = user_sid if user_sid is not None else get_current_user_sid()
+    kwargs = {"user_sid": sid}
+    if drive_letter:
+        kwargs["drive_letter"] = str(drive_letter).rstrip(r":\/").upper()
+    res = _run_elevated_helper("repair_access", timeout_s=25.0, **kwargs)
+    if res in ("REPAIRED", "ALREADY_OK"):
+        return True, res
+    code = classify_drive_error(res)
+    return False, code or str(res or "REPAIR_FAILED")
+
+
+def unlock(user_sid: str | None = None, open_explorer: bool = False) -> tuple[bool, str]:
+    sid = user_sid if user_sid is not None else get_current_user_sid()
+    result = _run_elevated_helper("unlock", timeout_s=50.0, user_sid=sid, open_explorer=bool(open_explorer))
     if result == "SUCCESS":
         return True, "UNLOCKED"
     code = classify_drive_error(result)

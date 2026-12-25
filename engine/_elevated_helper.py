@@ -36,6 +36,104 @@ def _ps_quote(val: str) -> str:
     return str(val).replace("'", "''")
 
 
+def _sanitize_sid(sid: str) -> str:
+    import re
+    s = str(sid or "").strip()
+    return s if re.fullmatch(r"S-1-[0-9]+(?:-[0-9]+)+", s) else ""
+
+
+def _log_diag(msg: str) -> None:
+    r"""Appends non-secret diagnostic telemetry to %LOCALAPPDATA%\LockerDrive\drive_diag.log."""
+    try:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+        d = os.path.join(base, "LockerDrive")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "drive_diag.log")
+        if os.path.exists(p) and os.path.getsize(p) > 65536:
+            try:
+                with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                    tail = f.read()[-32768:]
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(tail)
+            except OSError:
+                pass
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        line = str(msg).replace("\r", " ").replace("\n", " ")[:400]
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{ts} | {line}\n")
+    except Exception:
+        pass
+
+
+def do_repair_root_access(drive_letter: str | None = None, user_sid: str = "") -> str:
+    """Diagnoses and (non-recursively) repairs NTFS root ACL on the unlocked BitLocker
+    volume if Medium-IL user/Explorer gets WinError 5 (Access is denied)."""
+    letter = (drive_letter or DRIVE_LETTER).rstrip(r":\/").upper()
+    sid = _sanitize_sid(user_sid)
+    sid_ps = _ps_quote(sid)
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$root = '{letter}:\\'; "
+        f"$bl = Get-BitLockerVolume -MountPoint '{letter}:' -ErrorAction SilentlyContinue; "
+        "if (-not $bl) { Write-Output 'FAILED: NO_BITLOCKER_VOL'; exit }; "
+        "$ls = [string]$bl.LockStatus; "
+        "$ps = [string]$bl.ProtectionStatus; "
+        "$vs = [string]$bl.VolumeStatus; "
+        "if ($ls -ne 'Unlocked') { Write-Output \"FAILED: ACCESS_DENIED_LOCKED (LockStatus=$ls)\"; exit }; "
+        "$targetSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545'); "
+        f"if ('{sid_ps}' -ne '') {{ $targetSids += '{sid_ps}' }}; "
+        "$changed = $false; "
+        "$hasUserRead = $false; "
+        "$removedDeny = 0; "
+        "$aclInfo = ''; "
+        "try { "
+        "  $acl = Get-Acl -LiteralPath $root -ErrorAction Stop; "
+        "  $ownerSid = ''; "
+        "  try { $ownerSid = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value } catch {}; "
+        "  $rulesSummary = @(); "
+        "  $toRemove = @(); "
+        "  foreach ($r in $acl.Access) { "
+        "    $rs = ''; "
+        "    try { $rs = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $rs = [string]$r.IdentityReference }; "
+        "    $rights = [int]$r.FileSystemRights; "
+        "    $rulesSummary += ($rs + ':' + $r.AccessControlType + ':' + $rights); "
+        "    if ($r.AccessControlType -eq 'Deny' -and ($targetSids -contains $rs)) { "
+        "      $toRemove += $r "
+        f"    }} elseif ($r.AccessControlType -eq 'Allow' -and ($rs -in @('S-1-1-0','S-1-5-11','S-1-5-32-545') -or ('{sid_ps}' -ne '' -and $rs -eq '{sid_ps}'))) {{ "
+        "      if (($rights -band 0x1) -ne 0 -or ($rights -band 0x10000000) -ne 0 -or ($rights -band 0x80000000) -ne 0 -or ($rights -band 0x120089) -eq 0x120089 -or ($rights -band 0x1F01FF) -eq 0x1F01FF) { "
+        "        $hasUserRead = $true "
+        "      } "
+        "    } "
+        "  }; "
+        "  $aclInfo = ($rulesSummary -join ';'); "
+        "  foreach ($d in $toRemove) { "
+        "    try { if ($acl.RemoveAccessRuleSpecific($d)) { $removedDeny++; $changed = $true } } catch {} "
+        "  }; "
+        "  if ($removedDeny -gt 0) { Set-Acl -LiteralPath $root -AclObject $acl -ErrorAction Stop }; "
+        "} catch { "
+        "  Write-Output \"DIAG: ACL_READ_ERR=$_\"; exit "
+        "}; "
+        "if (-not $hasUserRead) { "
+        f"  $grantSid = if ('{sid_ps}' -ne '') {{ '*{sid_ps}' }} else {{ '*S-1-5-11' }}; "
+        "  $outIc = & icacls.exe $root /grant \"${grantSid}:(OI)(CI)(F)\" 2>&1; "
+        "  $ec = $LASTEXITCODE; "
+        "  if ($ec -eq 0) { $changed = $true; Write-Output \"REPAIRED: ls=$ls removedDeny=$removedDeny granted=$grantSid prev=[$aclInfo]\" } "
+        "  else { Write-Output \"FAILED: ICACLS_ROOT_EC=$ec ls=$ls out=($outIc) prev=[$aclInfo]\" } "
+        "} elseif ($changed) { "
+        "  Write-Output \"REPAIRED: ls=$ls removedDeny=$removedDeny prev=[$aclInfo]\" "
+        "} else { "
+        "  Write-Output \"ALREADY_OK: ls=$ls ps=$ps vs=$vs owner=$ownerSid rules=[$aclInfo]\" "
+        "}"
+    )
+    out = _run_ps(script, timeout=20)
+    _log_diag(f"repair_root({letter}:): {out}")
+    if out.startswith("REPAIRED"):
+        return "REPAIRED"
+    if out.startswith("ALREADY_OK"):
+        return "ALREADY_OK"
+    return out
+
+
 def _shred_file(path: str) -> None:
     try:
         import anti_re
@@ -89,7 +187,7 @@ def _reapply_vhdx_lockdown(vhdx_q: str, host_dir_q: str, cloak: bool = True) -> 
     _run_ps(script)
 
 
-def do_unlock(vhdx_path: str | None = None, drive_letter: str | None = None, open_explorer_window: bool = True) -> str:
+def do_unlock(vhdx_path: str | None = None, drive_letter: str | None = None, open_explorer_window: bool = True, user_sid: str = "") -> str:
     raw_vhdx = vhdx_path or VHDX_PATH
     letter = (drive_letter or DRIVE_LETTER).rstrip(r":\/").upper()
     vhdx = _resolve_vhdx_path(raw_vhdx, exclude_letter=letter)
@@ -109,8 +207,8 @@ def do_unlock(vhdx_path: str | None = None, drive_letter: str | None = None, ope
         "$plain = $null; $sec = $null; $b64 = [Console]::In.ReadLine(); "
         "try { "
         f"  if (-not (Test-Path -LiteralPath '{host_root_q}') -or -not (Test-Path -LiteralPath '{vhdx_q}')) {{ Write-Output 'FAILED: HOST_DRIVE_MISSING'; exit }}; "
-        f"  try {{ attrib.exe -h -s '{vhdx_q}' }} catch {{}}; "
-        f"  try {{ icacls.exe '{vhdx_q}' /reset | Out-Null }} catch {{}}; "
+        f"  try {{ attrib.exe -h -s -r '{vhdx_q}' }} catch {{}}; "
+        f"  try {{ $icr = & icacls.exe '{vhdx_q}' /reset 2>&1; $icec = $LASTEXITCODE; if ($icec -ne 0) {{ Write-Output \"WARN_ICACLS_RESET=$icec\" }} }} catch {{}}; "
         f"  $img = Get-DiskImage -ImagePath '{vhdx_q}' -ErrorAction SilentlyContinue; "
         f"  if (-not $img -or -not $img.Attached) {{ "
         f"    try {{ Mount-DiskImage -ImagePath '{vhdx_q}' -ErrorAction Stop | Out-Null }} "
@@ -165,6 +263,12 @@ def do_unlock(vhdx_path: str | None = None, drive_letter: str | None = None, ope
         )
         _reapply_vhdx_lockdown(vhdx_q, host_dir_q, cloak=True)
         return output
+    _log_diag(f"unlock({letter}:): {output}")
+    if user_sid:
+        try:
+            do_repair_root_access(letter, user_sid)
+        except Exception as exc:
+            _log_diag(f"unlock_repair_exc: {type(exc).__name__}")
     if open_explorer_window:
         try:
             with os.scandir(f"{letter}:\\") as it:
@@ -503,7 +607,7 @@ def run_daemon(ipc_dir: str, explicit_token: str | None = None, parent_pid: int 
                     load_persisted_config()
                     VHDX_PATH = CONFIG.vhdx_path
                     DRIVE_LETTER = CONFIG.mount_letter
-                    if os.path.exists(f"{DRIVE_LETTER}:\\"):
+                    if os.path.exists(f"{DRIVE_LETTER}:\\") or (DRIVE_LETTER.upper() in __import__('vault_mount').get_logical_drive_letters()):
                         do_lock(VHDX_PATH, DRIVE_LETTER, cloak=CONFIG.stealth_cloak)
                 except Exception:
                     pass
@@ -514,7 +618,7 @@ def run_daemon(ipc_dir: str, explicit_token: str | None = None, parent_pid: int 
                     load_persisted_config()
                     VHDX_PATH = CONFIG.vhdx_path
                     DRIVE_LETTER = CONFIG.mount_letter
-                    if os.path.exists(f"{DRIVE_LETTER}:\\"):
+                    if os.path.exists(f"{DRIVE_LETTER}:\\") or (DRIVE_LETTER.upper() in __import__('vault_mount').get_logical_drive_letters()):
                         do_lock(VHDX_PATH, DRIVE_LETTER, cloak=CONFIG.stealth_cloak)
                 except Exception:
                     pass
@@ -551,7 +655,14 @@ def run_daemon(ipc_dir: str, explicit_token: str | None = None, parent_pid: int 
                     VHDX_PATH = req.get("vhdx_path") or CONFIG.vhdx_path
                     DRIVE_LETTER = (req.get("drive_letter") or CONFIG.mount_letter).rstrip(r":\/")
                     if action == "unlock":
-                        res_str = do_unlock(VHDX_PATH, DRIVE_LETTER)
+                        res_str = do_unlock(
+                            VHDX_PATH,
+                            DRIVE_LETTER,
+                            open_explorer_window=bool(req.get("open_explorer", False)),
+                            user_sid=str(req.get("user_sid", "")),
+                        )
+                    elif action == "repair_access":
+                        res_str = do_repair_root_access(DRIVE_LETTER, str(req.get("user_sid", "")))
                     elif action == "lock":
                         res_str = do_lock(VHDX_PATH, DRIVE_LETTER, cloak=bool(req.get("cloak", True)))
                     elif action == "cloak":

@@ -1029,7 +1029,7 @@
                 <button type="button" class="vault-tab-btn" data-vtab="notes" onclick="switchVaultSubTab('notes')">Notes</button>
                 <button type="button" class="vault-tab-btn" data-vtab="passgen" onclick="switchVaultSubTab('passgen')">PassGen</button>
               </div>
-              <span id="vault-files-count-badge" class="mono" style="font-size:10.5px;color:var(--accent);font-weight:600;white-space:nowrap;">0</span>
+              <span id="vault-files-count-badge" class="mono hidden" style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(0,113,227,0.10);color:var(--accent);font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;"></span>
             </div>
 
             <div id="vtab-files" style="display:flex;flex-direction:column;gap:5px;">
@@ -1897,11 +1897,17 @@ async function refreshVaultTelemetry() {
   if (tel.host_free_gb !== undefined) currentHostFreeGb = Number(tel.host_free_gb || 0);
   if (tel.total_gb > 0) {
     currentVaultTotalGb = tel.total_gb;
-    if (stBar) stBar.style.width = `${Math.max(4, Math.min(100, tel.used_pct || 0))}%`;
-    if (stTxt) stTxt.textContent = `${tel.used_gb} / ${tel.total_gb} GB (${tel.used_pct}%)`;
+    if (stBar) { stBar.style.width = `${Math.max(4, Math.min(100, tel.used_pct || 0))}%`; stBar.style.background = ''; }
+    if (stTxt) { stTxt.style.color = ''; stTxt.textContent = `${tel.used_gb} / ${tel.total_gb} GB (${tel.used_pct}%)`; }
+  } else if (tel.drive_state === 'LOCKED_ACCESS_DENIED') {
+    if (stBar) { stBar.style.width = '100%'; stBar.style.background = '#FF3B30'; }
+    if (stTxt) { stTxt.style.color = '#FF3B30'; stTxt.textContent = 'Access denied'; }
+  } else if (tel.drive_state === 'HOST_MISSING') {
+    if (stBar) { stBar.style.width = '100%'; stBar.style.background = '#FF9F0A'; }
+    if (stTxt) { stTxt.style.color = '#FF9F0A'; stTxt.textContent = 'Drive missing'; }
   } else {
-    if (stBar) stBar.style.width = '18%';
-    if (stTxt) stTxt.textContent = tel.mounted ? 'Mounted' : 'Locked';
+    if (stBar) { stBar.style.width = '18%'; stBar.style.background = ''; }
+    if (stTxt) { stTxt.style.color = ''; stTxt.textContent = tel.mounted ? 'Mounted' : 'Locked'; }
   }
 }
 
@@ -1971,7 +1977,7 @@ function friendlyMessage(message, fallback) {
     if (message.indexOf('ERROR:') === 0) return 'Something went wrong. Try again, and check that the vault drive is connected.';
     if (message.indexOf('NOT_ENOUGH_GOOD_FRAMES') === 0) return 'Could not capture all 5 angles clearly. Check your lighting and try again.';
     if (message.indexOf('TEMPLATES_CORRUPT') === 0) return 'Face templates look corrupted or tampered -- unlock with your PIN, then re-enroll from Settings.';
-    if (message.indexOf('ACCESS_DENIED_LOCKED') !== -1 || message.indexOf('LOCKED_ACCESS_DENIED') !== -1) return 'V:\\ is locked or inaccessible. Click Unlock (or Lock to clear a stale mount).';
+    if (message.indexOf('ACCESS_DENIED_LOCKED') !== -1 || message.indexOf('LOCKED_ACCESS_DENIED') !== -1) return 'V:\\ is not accessible (Access denied). Click Lock, then Unlock again to repair permissions.';
     if (message.indexOf('DRIVE_REMOVED_MID_UNLOCK') !== -1) return 'Vault drive was unplugged during unlock. Reconnect it and retry.';
     if (message.indexOf('DRIVE_REMOVED_MID_OP') !== -1 || message.indexOf('DRIVE_REMOVED') !== -1) return 'Vault drive was disconnected. Reconnect it and try again.';
     if (message.indexOf('HOST_DRIVE_MISSING') !== -1) return 'Vault host drive is not connected. Plug it in and retry.';
@@ -3082,6 +3088,8 @@ function switchVaultSubTab(tab) {
   document.querySelectorAll('.vault-tab-btn').forEach(b => {
     b.classList.toggle('active', b.getAttribute('data-vtab') === tab);
   });
+  const badge = document.getElementById('vault-files-count-badge');
+  if (badge && tab !== 'files') badge.classList.add('hidden');
   if (tab === 'files') renderVaultBrowser();
   if (tab === 'notes') loadVaultNotesNow();
 }
@@ -3099,8 +3107,15 @@ async function renderVaultBrowser() {
   if (!listEl) return;
   const q = (document.getElementById('vault-search-input')?.value || '').trim();
   const res = await callApi('list_vault_files', currentVaultSubPath, q);
-  if (!res || !res.ok) { listEl.textContent = 'Vault locked.'; return; }
-  if (badge) badge.textContent = `${res.total_files || 0}f · ${res.total_folders || 0}d`;
+  if (!res || !res.ok) {
+    if (badge) badge.classList.add('hidden');
+    listEl.textContent = (res && res.message) ? friendlyMessage(res.message, 'Vault locked.') : 'Vault locked.';
+    return;
+  }
+  if (badge) {
+    badge.textContent = `${res.total_files || 0}f · ${res.total_folders || 0}d`;
+    badge.classList.remove('hidden');
+  }
   if (crumb) crumb.textContent = res.path ? `${activeMountLabel()}${res.path}` : activeMountLabel();
   if (!res.mounted) { listEl.textContent = 'Volume not mounted.'; return; }
   listEl.innerHTML = '';

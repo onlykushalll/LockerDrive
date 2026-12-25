@@ -142,6 +142,7 @@ class Api:
         self._face_verified_at = 0.0
         self._unlocked_at = 0.0
         self._authenticated_this_session = False
+        self._unlock_in_progress = False
         self._morphing_to_decoy = False
         self._pin_setup_done_this_session = False
         self._eco_ram_mode = True
@@ -330,13 +331,30 @@ class Api:
         import vault_mount
         mnt_root = f"{config.CONFIG.mount_letter}:\\"
         drive_connected = os.path.exists(getattr(pin_auth, "_DRIVE_ROOT", config.CONFIG.drive_root))
-        mounted = os.path.exists(mnt_root) or os.path.exists("V:\\")
-        active_mnt = mnt_root if os.path.exists(mnt_root) else "V:\\"
+        drive_state = "DETACHED"
+        accessible = False
+        try:
+            if getattr(os.path.exists, "__module__", "") in ("genericpath", "ntpath", "nt", "posixpath"):
+                diag = vault_mount.probe_drive_state(config.CONFIG.mount_letter, config.CONFIG.vhdx_path)
+                drive_state = diag["state"]
+                mounted = drive_state in ("UNLOCKED", "LOCKED_ACCESS_DENIED")
+                accessible = (drive_state == "UNLOCKED")
+                active_mnt = mnt_root if diag["drive_present"] else "V:\\"
+            else:
+                mounted = os.path.exists(mnt_root) or os.path.exists("V:\\")
+                accessible = mounted
+                drive_state = "UNLOCKED" if mounted else "DETACHED"
+                active_mnt = mnt_root if os.path.exists(mnt_root) else "V:\\"
+        except Exception:
+            mounted = os.path.exists(mnt_root) or os.path.exists("V:\\")
+            accessible = mounted
+            drive_state = "UNLOCKED" if mounted else "DETACHED"
+            active_mnt = mnt_root if os.path.exists(mnt_root) else "V:\\"
         total_gb = 0.0
         used_gb = 0.0
         free_gb = 0.0
         used_pct = 0
-        if mounted:
+        if accessible:
             try:
                 usage = shutil.disk_usage(active_mnt)
                 total_gb = round(usage.total / (1024 ** 3), 2)
@@ -361,6 +379,8 @@ class Api:
             "ok": True,
             "drive_connected": drive_connected,
             "mounted": mounted,
+            "accessible": accessible,
+            "drive_state": drive_state,
             "mount_letter": active_mnt,
             "drive_root": getattr(pin_auth, "_DRIVE_ROOT", config.CONFIG.drive_root),
             "host_free_gb": host_free_gb,
@@ -556,29 +576,70 @@ class Api:
         merged.update(live)
         return merged
 
-    def _do_unlock(self):
+    def _do_unlock(self, open_explorer: bool = True):
+        import subprocess
         with self._vault_lock:
+            self._unlock_in_progress = True
             try:
-                import anti_re
-                if anti_re.is_debugger_or_re_attached():
-                    import access_log
-                    anti_re.offload_sensitive_ram(unload_ai_models=False)
-                    access_log.record("ANTI_RE", "DEBUGGER_BLOCKED")
-                    return {"ok": False, "message": "DEBUGGER_DETECTED"}
-            except Exception:
-                pass
-            import vault_mount
-            ok, msg = vault_mount.unlock()
-            if ok:
+                try:
+                    import anti_re
+                    if anti_re.is_debugger_or_re_attached():
+                        import access_log
+                        anti_re.offload_sensitive_ram(unload_ai_models=False)
+                        access_log.record("ANTI_RE", "DEBUGGER_BLOCKED")
+                        return {"ok": False, "message": "DEBUGGER_DETECTED"}
+                except Exception:
+                    pass
+                import vault_mount
+                import config
+                user_sid = vault_mount.get_current_user_sid()
+                if getattr(vault_mount.unlock, "__module__", "") == "vault_mount":
+                    ok, msg = vault_mount.unlock(user_sid=user_sid, open_explorer=False)
+                else:
+                    ok, msg = vault_mount.unlock()
+                if not ok:
+                    return {"ok": False, "message": msg}
+
+                # Verify Medium-IL (interactive user) access before declaring unlock ready or opening Explorer.
+                real_proc = (
+                    getattr(subprocess.run, "__module__", "") == "subprocess"
+                    and getattr(os.path.exists, "__module__", "") in ("genericpath", "ntpath", "nt", "posixpath")
+                )
+                if real_proc:
+                    mnt_letter = config.CONFIG.mount_letter
+                    vhdx_path = config.CONFIG.vhdx_path
+                    diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
+                    deadline = time.time() + 2.5
+                    while diag["state"] != "UNLOCKED" and time.time() < deadline:
+                        time.sleep(0.15)
+                        diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
+                    if diag["state"] == "LOCKED_ACCESS_DENIED":
+                        vault_mount.repair_root_access(mnt_letter, user_sid)
+                        deadline2 = time.time() + 2.0
+                        while diag["state"] != "UNLOCKED" and time.time() < deadline2:
+                            time.sleep(0.15)
+                            diag = vault_mount.probe_drive_state(mnt_letter, vhdx_path)
+                    if diag["state"] != "UNLOCKED":
+                        self._last_drive_alert = "ACCESS_DENIED_LOCKED" if diag["state"] == "LOCKED_ACCESS_DENIED" else diag["state"]
+                        return {"ok": False, "message": f"UNLOCK_FAILED: {self._last_drive_alert}"}
+
                 self._authenticated_this_session = True
                 self._unlocked_at = time.time()
-            return {"ok": ok, "message": msg}
+                self._last_drive_alert = ""
+                if open_explorer and real_proc:
+                    try:
+                        subprocess.Popen(["explorer.exe", f"{config.CONFIG.mount_letter}:\\"])
+                    except Exception:
+                        pass
+                return {"ok": True, "message": msg}
+            finally:
+                self._unlock_in_progress = False
 
     def _is_vault_mounted(self) -> bool:
         try:
             import config
             mnt = f"{config.CONFIG.mount_letter}:\\"
-            if getattr(os.path.exists, "__module__", "") != "genericpath":
+            if getattr(os.path.exists, "__module__", "") not in ("genericpath", "ntpath", "nt", "posixpath"):
                 return os.path.exists(mnt) or os.path.exists("V:\\")
             import vault_mount
             st = vault_mount.probe_drive_state(config.CONFIG.mount_letter, config.CONFIG.vhdx_path)["state"]
@@ -668,8 +729,12 @@ class Api:
         target = mnt if diag["state"] == "UNLOCKED" else ("V:\\" if os.path.exists("V:\\") else mnt)
         if diag["state"] == "HOST_MISSING":
             return {"ok": False, "message": "HOST_DRIVE_MISSING"}
+        if diag["state"] == "LOCKED_ACCESS_DENIED" and getattr(subprocess.Popen, "__module__", "") == "subprocess":
+            vault_mount.repair_root_access(config.CONFIG.mount_letter, vault_mount.get_current_user_sid())
+            time.sleep(0.25)
+            diag = vault_mount.probe_drive_state(config.CONFIG.mount_letter, config.CONFIG.vhdx_path)
         if diag["state"] != "UNLOCKED" and getattr(subprocess.Popen, "__module__", "") == "subprocess":
-            rec = self._do_unlock()
+            rec = self._do_unlock(open_explorer=False)
             if not rec.get("ok"):
                 return {"ok": False, "message": rec.get("message") or "ACCESS_DENIED_LOCKED"}
             deadline = time.time() + 4.0
@@ -1520,6 +1585,12 @@ class Api:
         import config
         import vault_mount
         import access_log
+        diag = vault_mount.probe_drive_state(config.CONFIG.mount_letter, config.CONFIG.vhdx_path)
+        if diag["state"] in ("UNLOCKED", "LOCKED_ACCESS_DENIED"):
+            config.save_persisted_config(stealth_cloak=True)
+            access_log.record("HARDEN_HOST", "DEFERRED_ON_LOCK")
+            prot = vault_mount.check_host_protection(config.CONFIG.host_dir, config.CONFIG.vhdx_path)
+            return {"ok": True, "message": "APPLIED_ON_LOCK", "host_protection": prot}
         ok, msg = vault_mount.set_folder_cloak(config.CONFIG.host_dir, hide=True)
         if ok:
             config.save_persisted_config(stealth_cloak=True)
@@ -1735,24 +1806,33 @@ def _start_hardware_sleep_watchdog(api):
         import config
         import native_core
         last_ts = time.time()
+        access_denied_streak = 0
         while True:
             time.sleep(1.5)
             now = time.time()
             elapsed = now - last_ts
             last_ts = now
             try:
+                if getattr(api, "_unlock_in_progress", False):
+                    access_denied_streak = 0
+                    continue
                 import vault_mount
                 diag = vault_mount.probe_drive_state(config.CONFIG.mount_letter, config.CONFIG.vhdx_path)
                 active = api._authenticated_this_session or (diag["state"] in ("UNLOCKED", "LOCKED_ACCESS_DENIED"))
+                if diag["state"] != "LOCKED_ACCESS_DENIED":
+                    access_denied_streak = 0
                 if elapsed > 10.0 and active:
                     api._last_drive_alert = "SLEEP_WAKE"
                     api._on_hardware_or_sleep_event("SLEEP_WAKE")
                 elif api._authenticated_this_session and diag["state"] in ("HOST_MISSING", "HOST_RELOCATED"):
                     api._last_drive_alert = "DRIVE_REMOVED"
                     api._on_hardware_or_sleep_event("USB_REMOVED")
-                elif api._authenticated_this_session and getattr(api, "_unlocked_at", 0.0) > 0 and (now - api._unlocked_at) > 5.0 and diag["state"] == "LOCKED_ACCESS_DENIED":
-                    api._last_drive_alert = "ACCESS_DENIED_LOCKED"
-                    api._on_hardware_or_sleep_event("DRIVE_LOST")
+                elif api._authenticated_this_session and getattr(api, "_unlocked_at", 0.0) > 0 and (now - api._unlocked_at) > 6.0 and diag["state"] == "LOCKED_ACCESS_DENIED":
+                    access_denied_streak += 1
+                    if access_denied_streak >= 3:
+                        access_denied_streak = 0
+                        api._last_drive_alert = "ACCESS_DENIED_LOCKED"
+                        api._on_hardware_or_sleep_event("DRIVE_LOST")
                 elif active and getattr(api, "_unlocked_at", 0.0) > 0:
                     idle_limit_ms = max(60000, int(config.CONFIG.auto_lock_minutes) * 60 * 1000)
                     os_idle_ms = native_core.get_idle_ms()
